@@ -74,19 +74,28 @@ const code = data + '\n' + engine + `
     }
   }
 
-  // Squat to Press: BOTH wrists must be on the bell in every keyframe, both views
+  // Squat to Press: BOTH wrists must be on the bell's handle in every keyframe, both views.
+  // The rig puts wrists ON THE HANDLE (GRIP=(0,17,0) in poses.py), which renders ~19px
+  // above the ball centre, so a correct grip measures up to ~20px from the centre. A
+  // genuinely detached hand (hanging arm is ~38px+, or below the bell) fails. The old
+  // 15px-from-centre threshold predated the rig data, when hands sat AT the ball
+  // centre — it was flagging correct handle grips as failures.
   const th = EXERCISES.find((e) => e.id === 'thruster');
   console.log('--- Squat to Press hand-on-bell check ---');
+  const flat = (a) => (Array.isArray(a[0]) ? a.flat() : a);
   for (const [label, frames] of [['side', th.poses], ['front', th.posesFront]]) {
     frames.forEach((f, i) => {
-      const dF = Math.hypot(f.armsF[4] - f.kb[0], f.armsF[5] - f.kb[1]);
-      const dB = Math.hypot(f.armsB[4] - f.kb[0], f.armsB[5] - f.kb[1]);
-      const bad = Math.max(dF, dB) > 15;
+      const aF = flat(f.armsF), aB = flat(f.armsB);
+      const dF = Math.hypot(aF[4] - f.kb[0], aF[5] - f.kb[1]);
+      const dB = Math.hypot(aB[4] - f.kb[0], aB[5] - f.kb[1]);
+      const upF = f.kb[1] - aF[5], upB = f.kb[1] - aB[5]; // +ve = wrist above bell centre (on the handle)
+      const bad = Math.max(dF, dB) > 26 || Math.min(upF, upB) < -2;
       if (bad) fail.push('THRUSTER hand off bell ' + label + ' K' + i);
-      console.log('  ' + label + ' K' + i + ': hands->bell ' + dF.toFixed(1) + 'px / ' + dB.toFixed(1) + 'px ' + (bad ? 'OFF BELL' : 'ok'));
+      console.log('  ' + label + ' K' + i + ': hands->bell ' + dF.toFixed(1) + 'px / ' + dB.toFixed(1) + 'px  wrists above centre ' + upF.toFixed(1) + '/' + upB.toFixed(1) + 'px ' + (bad ? 'OFF BELL' : 'ok'));
     });
   }
   console.log(fail.length ? ('FAILURES: ' + fail.join(' | ')) : 'ALL CHECKS PASSED');
+  globalThis.__verifyFail = fail;
 })();
 `;
 
@@ -95,3 +104,12 @@ const sandbox = { console: { log: (...a) => { line += a.join(' ') + '\n'; } } };
 vm.createContext(sandbox);
 vm.runInContext(code, sandbox);
 writeFileSync('verify-report.txt', line);
+// The report used to be file-only while the process always exited 0 — a failing
+// run read as a pass. Surface failures on stdout and set the exit code.
+const vfail = sandbox.__verifyFail || [];
+if (vfail.length) {
+  console.log('verify-anim: ' + vfail.length + ' FAILURE(S): ' + vfail.join(' | '));
+  console.log('  full report: verify-report.txt');
+  process.exit(1);
+}
+console.log('verify-anim: ALL CHECKS PASSED (report: verify-report.txt)');

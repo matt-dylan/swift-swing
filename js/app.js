@@ -222,56 +222,14 @@ function frameAt(frames, now, ex) {
 // the arrow comet in the same phase as the motion.
 function frameU(frames, now, ex) { return pathU(frames, now, ex) / (frames.length - 1); }
 
-// Authored keyframes drift: the same forearm is 4.5px long in one pose and 22px
-// in the next, so the limb visibly pumps while it moves. Snap grossly off bones
-// to the median length that limb holds across the exercise, swinging the joint
-// about its parent so the pose keeps its shape. Mild variation is left alone on
-// purpose — a few percent reads as foreshortening, not as an error.
-function rigidify(ex) {
-  const LIMBS = ['armsF', 'armsB', 'legsF', 'legsB'];
-  const views = ex.posesFront ? [ex.poses, ex.posesFront] : [ex.poses];
-  const median = (v) => { const s = v.slice().sort((a, b) => a - b); return s[s.length >> 1]; };
-  for (const frames of views) {
-    // 1. what length does each bone *want* to be?
-    const want = {};
-    for (const f of frames) for (const k of LIMBS) for (const limb of asLimbs(f[k]))
-      for (let i = 2; i + 1 < limb.length; i += 2) {
-        const key = k + i, L = Math.hypot(limb[i] - limb[i - 2], limb[i + 1] - limb[i - 1]);
-        (want[key] = want[key] || []).push(L);
-      }
-    const target = {};
-    for (const key in want) target[key] = median(want[key]);
-    // 2. remember which hand is carrying the bell, so the fix cannot drop it
-    const grips = [];
-    for (const f of frames) {
-      if (!f.kb) continue;
-      let best = null;
-      for (const k of ['armsF', 'armsB']) for (const limb of asLimbs(f[k])) {
-        const wx = limb[limb.length - 2], wy = limb[limb.length - 1];
-        const d = Math.hypot(wx - f.kb[0], wy - f.kb[1]);
-        if (d <= 14 && (!best || d < best.d)) best = { d, limb, wx, wy, ox: f.kb[0] - wx, oy: f.kb[1] - wy };
-      }
-      if (best) grips.push({ f, g: best });
-    }
-    // 3. rescale the outliers in place, pivoting on the parent joint
-    for (const f of frames) for (const k of LIMBS) for (const limb of asLimbs(f[k]))
-      for (let i = 2; i + 1 < limb.length; i += 2) {
-        const T = target[k + i];
-        const dx = limb[i] - limb[i - 2], dy = limb[i + 1] - limb[i - 1];
-        const L = Math.hypot(dx, dy);
-        if (!T || L < 1e-3 || (L > 0.87 * T && L < 1.15 * T)) continue;
-        limb[i] = limb[i - 2] + dx * (T / L);
-        limb[i + 1] = limb[i - 1] + dy * (T / L);
-      }
-    // 4. put the bell back in the hand that was holding it
-    for (const { f, g } of grips) {
-      const n = g.limb;
-      f.kb = [n[n.length - 2] + g.ox, n[n.length - 1] + g.oy];
-    }
-  }
-}
-for (const ex of EXERCISES) rigidify(ex);
-
+// REMOVED: rigidify() — the old patch that rescaled "drifting" bones toward a
+// per-exercise median. It predated the rig (js/data.js v5): hand-typed poses
+// really did wobble, but rig output is rigid by construction, and rigidify
+// could not tell a rigid 3D bone seen at an angle (legitimate foreshortening,
+// especially in the front view) from drift. Running it on v5 data stretched
+// 188 limb coordinates and pulled wrists off the bell handle in 5 front-view
+// frames (swing, sumo-row). If hand-authored poses ever return, this needs
+// rebuilding around 3D bone length, not 2D projection length.
 const anim = { ex: null, side: null, t0: 0 };
 function setAnimatedExercise(ex, side) {
   if (anim.ex !== ex || anim.side !== side) { anim.ex = ex; anim.side = side; anim.t0 = performance.now(); }
@@ -409,22 +367,55 @@ function poolFor(group) {
 }
 function roundCount(T, w, r) { return Math.max(1, Math.floor((T + r) / (w + r))); }
 
-// Deal items from a shuffled deck. Unilateral moves come out as back-to-back
-// L/R pairs so both sides get worked before moving on. If a pair doesn't fit
-// into the remaining slots, the move is skipped (never dealt solo) and the
-// deck keeps dealing; any shortfall is padded with non-unilateral moves at
-// the end so the requested slot count is always filled.
-function dealItems(count, pool) {
+// ---------------- exercise rotation ----------------
+// Every session records which exercises it hit (history[].exIds, via W.seen).
+// When dealing a new session, moves done recently are weighed down so
+// consecutive sessions lean on fresher ones: linear ramp from ROT_FLOOR right
+// after a session up to full weight after ROT_HORIZON_DAYS. Entries from
+// before rotation tracking have no exIds and simply weigh nothing.
+const ROT_HORIZON_DAYS = 10;
+const ROT_FLOOR = 0.3;
+function recencyWeights(now) {
+  const dayMs = 86400000;
+  const lastDone = {}; // exId -> ts of the most recent session containing it (history is newest-first)
+  for (const h of history) {
+    if (!Array.isArray(h.exIds)) continue;
+    for (const id of h.exIds) if (!(id in lastDone)) lastDone[id] = h.ts;
+  }
+  const w = {};
+  for (const id in lastDone) {
+    const days = (now - lastDone[id]) / dayMs;
+    w[id] = days >= ROT_HORIZON_DAYS ? 1 : ROT_FLOOR + (1 - ROT_FLOOR) * Math.max(0, days) / ROT_HORIZON_DAYS;
+  }
+  return w;
+}
+function weightOf(w, ex) { const x = w && w[ex.id]; return x > 0 ? x : 1; }
+// Efraimidis–Spirakis weighted sampling without replacement: key = u^(1/weight),
+// taken largest-first, so P(item lands first) = its weight / total weight.
+// Returns DEAL ORDER — index 0 is the most likely first pick; consume from the front.
+function weightedShuffle(arr, w) {
+  const keyed = arr.map((x) => ({ x, k: Math.pow(rand(), 1 / weightOf(w, x)) }));
+  keyed.sort((a, b) => b.k - a.k);
+  return keyed.map((o) => o.x);
+}
+
+// Deal items from a weighted-shuffled deck. Unilateral moves come out as
+// back-to-back L/R pairs so both sides get worked before moving on. If a pair
+// doesn't fit into the remaining slots, the move is skipped (never dealt solo)
+// and the deck keeps dealing; any shortfall is padded with non-unilateral
+// moves at the end so the requested slot count is always filled.
+function dealItems(count, pool, weights) {
+  if (weights === undefined) weights = recencyWeights(Date.now());
   const items = [];
-  let deck = shuffle(pool);
+  let deck = weightedShuffle(pool, weights);
   let guard = 0;
   while (items.length < count && guard++ < 500) {
     if (!deck.length) {
       const prev = items[items.length - 1];
-      deck = shuffle(pool.filter((e) => !prev || e.id !== prev.ex.id));
+      deck = weightedShuffle(pool.filter((e) => !prev || e.id !== prev.ex.id), weights);
       if (!deck.length) deck = pool.slice();
     }
-    const ex = deck.pop();
+    const ex = deck.shift(); // weightedShuffle returns deal order — highest weight first
     if (ex.unilateral) {
       if (items.length + 2 <= count) {
         const first = rand() < 0.5 ? 'L' : 'R';
@@ -438,7 +429,7 @@ function dealItems(count, pool) {
     }
   }
   // Top up any shortfall with non-unilateral moves so the slot count is filled.
-  const supplements = shuffle(pool.filter((e) => !e.unilateral));
+  const supplements = weightedShuffle(pool.filter((e) => !e.unilateral), weights);
   for (let i = 0; items.length < count && i < supplements.length; i++) {
     items.push({ ex: supplements[i], side: null });
   }
@@ -455,7 +446,7 @@ function dealItems(count, pool) {
 // A trailing non-full-body move is swapped for a non-unilateral full-body move (a
 // trailing L/R pair is dropped whole so no orphaned side survives). In EMOM the
 // same set repeats, so the swap is applied to the set itself.
-function ensureFullBodyLast(items, pool) {
+function ensureFullBodyLast(items, pool, weights) {
   if (!items || !items.length) return;
   const last = items[items.length - 1];
   if (last.ex.groups.includes('full')) return; // already full-body
@@ -464,7 +455,9 @@ function ensureFullBodyLast(items, pool) {
   const removed = items.splice(items.length - drop, drop);
   const used = new Set(items.map((it) => it.ex.id));
   const fullNoUnl = (e) => e.groups.includes('full') && !e.unilateral;
-  const pick = pool.filter((e) => fullNoUnl(e) && !used.has(e.id))[0] || pool.filter(fullNoUnl)[0];
+  // freshest eligible full-body move first (weights may be undefined → all 1)
+  const cands = pool.filter(fullNoUnl).sort((a, b) => weightOf(weights, b) - weightOf(weights, a));
+  const pick = cands.filter((e) => !used.has(e.id))[0] || cands[0];
   if (pick) items.push({ ex: pick, side: null });
   else items.push(...removed); // no non-unilateral full-body move available — keep the original list
 }
@@ -480,13 +473,14 @@ function emomPlan(workSec) {
 
 function buildSequence() {
   const pool = poolFor(settings.group);
+  const weights = recencyWeights(Date.now()); // one weight map per session, shared by every deal below
 
   // --- EMOM: same set of moves every minute; leftover seconds in each minute are rest ---
   if (settings.mode === 'emom') {
     const M = Math.max(1, Math.round(settings.durationMin));
     const plan = emomPlan(settings.workSec);
-    const set = dealItems(plan.K, pool); // dealt once — the same circuit repeats every minute
-    if (settings.group === 'full') ensureFullBodyLast(set, pool);
+    const set = dealItems(plan.K, pool, weights); // dealt once — the same circuit repeats every minute
+    if (settings.group === 'full') ensureFullBodyLast(set, pool, weights);
     const blocks = [];
     for (let m = 1; m <= M; m++) {
       let slot = 0;
@@ -499,7 +493,7 @@ function buildSequence() {
   // --- Interval mode: fit items (mirror pairs stay together) into the total time ---
   const T = settings.durationMin * 60, w = Math.max(5, settings.workSec), r = Math.max(1, settings.restSec);
   const targetN = roundCount(T, w, r);
-  const cand = dealItems(targetN + Math.ceil(targetN / 2) + 2, pool);
+  const cand = dealItems(targetN + Math.ceil(targetN / 2) + 2, pool, weights);
 
   const items = [];
   let k = 0; // items taken so far
@@ -518,7 +512,7 @@ function buildSequence() {
   if (!items.length && cand.length) items.push(cand[0]); // at least one exercise, always
 
   // Full-body mode: the last exercise is always a full-body move
-  if (settings.group === 'full') ensureFullBodyLast(items, pool);
+  if (settings.group === 'full') ensureFullBodyLast(items, pool, weights);
 
   k = items.length; // recompute — the swap may have changed the item count
   const rem = Math.max(0, T - (k * w + Math.max(0, k - 1) * r));
@@ -555,7 +549,7 @@ function saveWorkout() {
     const remain = b ? Math.max(0, (W.paused ? W.frozenRemain : (b.endsAt - Date.now()) / 1000)) : 0;
     const payload = {
       v: 1, savedAt: Date.now(), idx: W.idx, doneCount: W.doneCount, T: W.T,
-      emomMeta: W.emomMeta || null, frozenRemain: remain,
+      emomMeta: W.emomMeta || null, frozenRemain: remain, seen: W.seen || [],
       blocks: W.blocks.map((x) => ({
         type: x.type, secs: x.secs,
         exId: x.ex ? x.ex.id : null, side: x.side || null,
@@ -597,7 +591,8 @@ function resumeWorkout(s) {
   audio(); // unlock on the user gesture that tapped Resume
   W = {
     blocks: s.blocks, T: s.T, idx: -1, paused: false,
-    frozenRemain: 0, doneCount: s.doneCount || 0, emomMeta: s.emomMeta || null
+    frozenRemain: 0, doneCount: s.doneCount || 0, emomMeta: s.emomMeta || null,
+    seen: Array.isArray(s.seen) ? s.seen : [] // saves from before rotation tracking just start empty
   };
   document.body.dataset.screen = 'workout';
   showScreen('screen-workout');
@@ -644,7 +639,8 @@ function startWorkout() {
   const { blocks, T, emom } = buildSequence();
   W = {
     blocks: [{ type: 'ready', secs: READY_SECS }, ...blocks],
-    T, idx: -1, paused: false, frozenRemain: 0, doneCount: 0, emomMeta: emom || null
+    T, idx: -1, paused: false, frozenRemain: 0, doneCount: 0, emomMeta: emom || null,
+    seen: [] // exercises this session actually lands on — recorded for cross-session rotation
   };
   document.body.dataset.screen = 'workout';
   showScreen('screen-workout');
@@ -764,6 +760,7 @@ function onPhaseStart(b) {
     if (!quiet) speak('Get ready: ' + first.ex.name + (first.side ? ', ' + sideLabel(first.side).toLowerCase() + ' side' : ''));
     $('#ex-index').textContent = '';
   } else if (b.type === 'work') {
+    if (b.ex && W.seen && !W.seen.includes(b.ex.id)) W.seen.push(b.ex.id); // for rotation: this move was hit this session
     if (!quiet) buzz([90]); // work ding pre-scheduled at the exact boundary
     phaseEl.textContent = b.emom ? 'EMOM' : 'WORK'; phaseEl.className = 'phase-banner work';
     cd.classList.remove('rest-mode');
@@ -888,7 +885,8 @@ function finishWorkout(completed) {
     workSec: settings.workSec, restSec: settings.restSec,
     doneCount: W.doneCount,
     total: W.blocks.filter((x) => x.type === 'work').length,
-    completed: !!completed
+    completed: !!completed,
+    exIds: (W.seen || []).slice() // feeds exercise rotation across sessions
   };
   history.unshift(entry); saveHistory();
   if (!completed) { cancelScheduled(); chime('stop'); } // completed → the high arpeggio already rang exactly at T=0 (pre-scheduled)
