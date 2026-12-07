@@ -58,9 +58,10 @@ const R = (s) => vm.runInContext(s, ctx);
 
 console.log('\n--- 1. list view: all exercises, side+front previews ---');
 R('lib.group="all"; lib.level=0; lib.ex=null; renderLibrary()');
-check('22 cards rendered', cards() === 22, 'n='+cards());
-check('44 svgs (2 views x 22)', (html().match(/<svg/g)||[]).length === 44, 'n='+(html().match(/<svg/g)||[]).length);
-check('count line shows 22 of 22', html().includes('22 of 22 exercises'));
+const N = R('EXERCISES.length'); // derive from the data so adding a move can't break this
+check(N+' cards rendered', cards() === N, 'n='+cards());
+check((N*2)+' svgs (2 views x '+N+')', (html().match(/<svg/g)||[]).length === N*2, 'n='+(html().match(/<svg/g)||[]).length);
+check('count line shows '+N+' of '+N, html().includes(N+' of '+N+' exercises'));
 check('names present', html().includes('Turkish Get-Up') && html().includes('Kettlebell Swing'));
 check('level + group + L/R tags rendered', html().includes('L2 Intermediate') && html().includes('Full Body') && html().includes('>L/R<'));
 
@@ -71,7 +72,7 @@ check('upper filter shows only upper moves', cards() === upperN && !html().inclu
 R('lib.group="all"; lib.level=2; renderLibrary()');
 check('level-2 filter', cards() === R('EXERCISES.filter(e=>e.level===2).length'), 'n='+cards());
 R('lib.level=3; renderLibrary()');
-check('level-3 filter', cards() === 2, 'n='+cards());
+check('level-3 filter', cards() === R('EXERCISES.filter(e=>e.level===3).length'), 'n='+cards());
 R('lib.group="core"; lib.level=1; renderLibrary()');
 const coreL1 = R('EXERCISES.filter(e=>e.groups.includes("core")&&e.level===1).length');
 check('combined filter', cards() === coreL1, 'n='+cards()+' expected '+coreL1);
@@ -97,7 +98,7 @@ check('name shown', html().includes('Kettlebell Swing'));
 
 console.log('\n--- 6. back to list ---');
 R('lib.ex=null; renderLibrary()');
-check('list restored', cards() === 22, 'n='+cards());
+check('list restored', cards() === N, 'n='+cards());
 check('detail artifacts gone', !html().includes('lib-back') && !html().includes('lib-art"'));
 
 console.log('\n--- 7. index.html wiring ---');

@@ -187,6 +187,36 @@ def thruster():
     return out
 
 
+def overhead_squat():
+    """Overhead squat: goblet-squat depth with the bell locked out overhead.
+
+    The bell is pinned over the MIDFOOT (author x=10 -- the planted foot runs
+    from the ankle at x=2 to the toe near x=18) instead of tracking the
+    shoulders.  That is the whole balance principle of the lift: the torso
+    pitches forward underneath the bell while the bell stays over the base of
+    support.  Height is derived per frame as shoulder_y + 23, because arm reach
+    39.2 minus the goblet grip offset 14 leaves only ~25 of clearance -- 23
+    keeps 0.9 in hand of the limit while clearing the head by more than snatch
+    or clean-press do.  Same stance, poles and 7-frame down-up cycle as
+    goblet_squat; both hands stay on the one bell, so this is bilateral."""
+    out = []
+    # pelvis x/y, torso lean, bell centre (x, y, z) -- x pinned over the midfoot,
+    # y = shoulder centre + 23 for that frame
+    K = [(0, 61.5, 6, (10, 118.3, 0)),
+         (0, 50, 12, (10, 106.2, 0)),
+         (0, 38, 20, (10, 92.9, 0)),
+         (0, 32, 26, (10, 85.5, 0)),      # bottom -- shoulders forward, bell back
+         (0, 40, 18, (10, 95.3, 0)),
+         (0, 56, 8, (10, 112.7, 0)),
+         (0, 61.5, 4, (10, 118.4, 0))]
+    for px, py, lean, b in K:
+        out.append(spec((px, py), lean=lean,
+                        feet=stance(yaw=20, width=14, fore=2),
+                        bell=b, grips={'F': (0, 14, 9), 'B': (0, 14, -9)},
+                        poles={'F': (-0.8, -0.6, -0.2), 'B': (-0.8, -0.6, 0.2)}))
+    return out
+
+
 def goblet_squat():
     """Goblet squat: bell held at the chest, elbows inside the knees, depth to
     parallel or below, torso stays tall."""
@@ -227,7 +257,8 @@ def sumo_squat():
 
 BATCH1 = {'swing': swing, 'deadlift': deadlift, 'snatch': snatch,
           'sumo-row': sumo_row, 'clean-press': clean_press, 'thruster': thruster,
-          'goblet-squat': goblet_squat, 'sumo-squat': sumo_squat}
+          'goblet-squat': goblet_squat, 'sumo-squat': sumo_squat,
+          'overhead-squat': overhead_squat}
 
 
 # =============================================================== BATCH 2 =====
@@ -244,6 +275,36 @@ def halo():
         out.append(spec((0, 62.5), lean=0, feet=stance(yaw=8, width=9, fore=1),
                         bell=b, grips={'F': GRIP}, free={'B': 'hang'},
                         poles={'F': (-1, 0, 0)}))
+    return out
+
+
+def pullover():
+    """Kettlebell pullover: lie on the back, feet flat, and lower the bell in a
+    long arc from over the chest to behind the head, then draw it back up. The
+    stretch through the lats and abs is the point, so the arms stay extended
+    throughout rather than bending at the elbow.
+
+    Head toward -x, chest to the ceiling (lean -90).  The bell is generated on a
+    circle about the shoulder centre rather than hand-placed: at lean -90 that
+    centre sits at (-22, 9, 0) and a radius of 21 puts the wrist 38.8 from the
+    shoulder -- inside the 39.2 reach with the same 0.4 margin leg_raise
+    already ships.  Keeping the grip radial (17 along the same direction as the
+    bell) is what holds the arms straight as the angle sweeps; a fixed world
+    grip would let the elbow collapse as the bell travels back."""
+    out = []
+    feet = {'F': ((30, A_ANKLE, 12.0), (47.3, 0.0, 12.0)),
+            'B': ((30, A_ANKLE, -12.0), (47.3, 0.0, -12.0))}
+    SHO = (-22.0, 9.0, 0.0)   # shoulder centre for pelvis (12, 9) at lean -90
+    R = 21.0                  # shoulder -> bell; arms extended
+    # sweep angle: 90 is straight up over the chest, 156 is the deep stretch
+    # low behind the head.  Down and back up, last frame just past the first.
+    for th in (90, 112, 134, 156, 134, 112, 92):
+        a = math.radians(th)
+        rx, ry = math.cos(a), math.sin(a)
+        out.append(spec((12, 9), lean=-90, feet=feet,
+                        bell=(SHO[0] + R * rx, SHO[1] + R * ry, 0.0),
+                        grips={'F': (17.0 * rx, 17.0 * ry, 7.0),
+                               'B': (17.0 * rx, 17.0 * ry, -7.0)}))
     return out
 
 
@@ -341,7 +402,7 @@ def russian_twist():
 
 BATCH2 = {'halo': halo, 'floor-press': floor_press, 'plank-pass': plank_pass,
           'side-plank': side_plank, 'leg-raise': leg_raise,
-          'russian-twist': russian_twist}
+          'russian-twist': russian_twist, 'pullover': pullover}
 
 
 # =============================================================== BATCH 3 =====
@@ -498,7 +559,61 @@ BATCH3 = {'curl': curl, 'press': press, 'pushup-kb': pushup_kb,
           'bent-row': bent_row, 'split-squat': split_squat,
           'hip-thrust': hip_thrust, 'lateral-lunge': lateral_lunge}
 
+
+# =============================================================== BATCH 4 =====
+# unilateral additions ---------------------------------------------------------
+
+def sa_swing():
+    """Single-arm swing.  Same hinge and bell arc as the two-hand swing, but one
+    hand drives the bell and the other hangs free -- so the front view reads as
+    one-arm at a glance.  The bell drifts slightly toward the working side (+Z,
+    the F shoulder) as it rises, the way it does when the opposite side has no
+    bell to balance; the drift is small on purpose, since a single-arm swing
+    still travels mostly up the midline.  Working arm = F, matching snatch."""
+    out = []
+    # pelvis x/y, torso lean, bell centre (x, y, z) -- z drifts out to the working side
+    K = [(-18, 56, 52, (2, 26, 2)),
+         (-13, 58, 45, (8, 30, 3)),
+         (-7, 60, 34, (26, 44, 4)),
+         (-2, 61, 20, (40, 66, 5)),
+         (0, 62, 10, (40, 84, 6))]
+    for px, py, lean, b in K:
+        out.append(spec((px, py), lean=lean, feet=stance(yaw=12, width=9, fore=1),
+                        bell=b, grips={'F': GRIP},
+                        free={'B': 'hang'},
+                        poles={'F': (-1, 0, 0)}))
+    return out
+
+
+def suitcase_deadlift():
+    """Suitcase deadlift.  Same hinge and stance as the two-hand deadlift, but the
+    bell hangs from one hand out to the working side (+Z) instead of straddling
+    the midline -- that offset is what makes it a 'suitcase' hold.  The free arm
+    stays long for balance and the torso resists being pulled sideways.  The
+    offset is held constant because a suitcase deadlift does not drift laterally.
+    Working arm = F."""
+    out = []
+    # bell centre (x, y, z): the two-hand deadlift's path, held a constant 16 out
+    # to the working side.  The arm already hangs almost fully extended in the
+    # two-hand version (shoulder->wrist 38.0 of 39.2), so the offset costs almost
+    # no reach -- measured 38.0 either way.
+    K = [(-26, 50, 56, (2, 14, 16)),     # bell on the floor, deep hinge
+         (-18, 54, 48, (7, 22, 16)),
+         (-10, 58, 38, (11, 30, 16)),
+         (-4, 61, 22, (9, 38, 16)),
+         (0, 62, 6, (4, 41, 16))]        # stand tall, bell at the thighs
+    for px, py, lean, b in K:
+        out.append(spec((px, py), lean=lean, feet=stance(yaw=10, width=9, fore=0),
+                        bell=b, grips={'F': GRIP},
+                        free={'B': 'hang'},
+                        poles={'F': (-1, 0, 0)}))
+    return out
+
+
+BATCH4 = {'sa-swing': sa_swing, 'suitcase-deadlift': suitcase_deadlift}
+
 ALL = dict(BATCH1)
 ALL.update(BATCH2)
 ALL.update(BATCH3)
+ALL.update(BATCH4)
 ALL['tgu'] = tgu

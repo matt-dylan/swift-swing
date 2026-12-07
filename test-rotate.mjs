@@ -79,7 +79,7 @@ const perm = vm.runInContext(`(() => {
   }
   return out;
 })()`, ctx);
-check('50 shuffles of all 22: every item exactly once', perm.length === 0, perm.join(' '));
+check('50 shuffles of the whole library: every item exactly once', perm.length === 0, perm.join(' '));
 
 console.log('\n--- 3. deal frequency follows weights (400 deals, a=0.3 b=c=1) ---');
 const stat = vm.runInContext(`(() => {
