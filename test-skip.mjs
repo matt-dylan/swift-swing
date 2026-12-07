@@ -55,7 +55,13 @@ console.log('  '+seq.join(' → '));
 const type = i => W.blocks[i].type;
 const findRests = () => W.blocks.map((b,i)=>b.type==='rest'?i:-1).filter(i=>i>=0);
 
-console.log('\n--- SKIP (expect: land on a rest block) ---');
+// Count verdicts so this script can exit non-zero on any failure. test-skip
+// and test-finish both printed OK/FAIL but always exited 0, which is how the
+// ready-block bug below stayed hidden from anything gating on the exit code.
+let failures = 0;
+const verdict = (good) => { if(!good) failures++; return good ? 'OK' : 'FAIL'; };
+
+console.log('\n--- SKIP (expect: advance to the next block) ---');
 let wi = W.blocks.findIndex((b,i)=>i>0 && b.type==='work');
 let ok=0, tot=0;
 for(let pass=0; pass<6; pass++){
@@ -63,9 +69,13 @@ for(let pass=0; pass<6; pass++){
   K.skip();
   const after=W.idx, at=type(after);
   tot++;
-  const good = (bt==='work' && at==='rest') || (bt==='rest' && at==='work');
+  // The ready block opens the sequence, so the very first skip is
+  // ready->work; every skip after that flips between work and rest.
+  const good = (bt==='ready' && at==='work') ||
+               (bt==='work' && at==='rest') ||
+               (bt==='rest' && at==='work');
   if(good) ok++;
-  console.log(`  pass${pass}: idx ${before}(${bt}) -> ${after}(${at})  ${good?'OK':'FAIL'}`);
+  console.log(`  pass${pass}: idx ${before}(${bt}) -> ${after}(${at})  ${verdict(good)}`);
 }
 console.log(`  skip correctness: ${ok}/${tot}`);
 
@@ -76,7 +86,7 @@ const mid = W.idx;
 K.redo();
 const back = W.idx;
 console.log(`  at idx ${mid}(${type(mid)}) -> redo -> idx ${back}(${type(back)})`);
-console.log(`  moved backwards: ${back < mid ? 'OK' : 'FAIL'}`);
+console.log(`  moved backwards: ${verdict(back < mid)}`);
 // the exercise reached should be an earlier work block
 const targetEx = W.blocks[back].type==='work' ? W.blocks[back].ex.id
   : (W.blocks[back+1] && W.blocks[back+1].ex ? W.blocks[back+1].ex.id : '?');
@@ -93,12 +103,16 @@ if(raw){
   console.log('  loadWorkoutSave() re-resolved:', reloaded ? 'YES' : 'NO');
   if(reloaded){
     const realEx = reloaded.blocks.filter(b=>b.type==='work').every(b=>b.ex && b.ex.id);
-    console.log('  every work block has a live EXERCISES object:', realEx?'OK':'FAIL');
-    console.log('  block count preserved:', reloaded.blocks.length===W.blocks.length?'OK':'FAIL');
+    console.log('  every work block has a live EXERCISES object:', verdict(realEx));
+    console.log('  block count preserved:', verdict(reloaded.blocks.length===W.blocks.length));
   }
   // stale-id resilience
   const bad = JSON.parse(raw); bad.blocks[1].exId='no-such-exercise';
   store['kb-active-workout-v1']=JSON.stringify(bad);
-  console.log('  stale exercise id is rejected:', vm.runInContext('loadWorkoutSave()', ctx)===null?'OK':'FAIL');
+  console.log('  stale exercise id is rejected:', verdict(vm.runInContext('loadWorkoutSave()', ctx)===null));
   store['kb-active-workout-v1']=raw;
 }
+
+console.log(failures === 0 ? '\nall skip/redo/persistence checks passed'
+                           : `\n${failures} FAILURE(S)`);
+process.exit(failures === 0 ? 0 : 1);
