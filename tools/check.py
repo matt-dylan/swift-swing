@@ -1,4 +1,9 @@
-"""Verify + eyeball authored keyframes without opening a browser."""
+"""Verify + eyeball authored keyframes without opening a browser.
+
+Run `python3 tools/check.py` to audit every exercise in poses.ALL (bone
+lengths, floor penetration, ankle reach, hand-on-handle). Exits non-zero
+if anything fails.
+"""
 import math, sys
 from rig import *
 import rig
@@ -116,24 +121,31 @@ def audit(name, frames):
                     if vlen(vsub(wri, want)) > 0.6:
                         bad.append('f%d %s hand off the handle by %.2f'
                                    % (i, side, vlen(vsub(wri, want))))
-            # side-view head/bell overlap = unreadable figure
-            for side in ('F', 'B'):
-                pass
-        for a, b in (('side', 'front'),):
-            pass
     return bad
 
 
-def overlap(name, frames):
-    """Flag keyframes where the bell sits on top of the head in the side view."""
-    out = []
-    for i, sp in enumerate(frames):
-        s, f = build(sp)
-        hx, hy = s['head']
-        if 'kb' not in s:
+if __name__ == '__main__':
+    import os
+    sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+    import poses
+
+    failures = 0
+    ids = sys.argv[1:] or sorted(poses.ALL)
+    for name in ids:
+        fn = poses.ALL.get(name)
+        if fn is None:
+            print('FAIL %s: not in poses.ALL' % name)
+            failures += 1
             continue
-        kx, ky = s['kb']
-        d = math.hypot(kx - hx, ky - hy)
-        if d < KB_R + 9 + 2:
-            out.append('f%d bell/head overlap d=%.1f (bell %s head %s)' % (i, d, s['kb'], s['head']))
-    return out
+        frames = fn()
+        bad = audit(name, frames)
+        if bad:
+            failures += 1
+            print('FAIL %s (%d keyframes):' % (name, len(frames)))
+            for b in bad:
+                print('   ', b)
+        else:
+            print('ok   %s (%d keyframes)' % (name, len(frames)))
+
+    print('\n%d/%d exercises clean' % (len(ids) - failures, len(ids)))
+    sys.exit(0 if failures == 0 else 1)
