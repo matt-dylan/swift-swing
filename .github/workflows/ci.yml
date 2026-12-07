@@ -1,0 +1,55 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      # No npm install needed: every suite is dependency-free node/python.
+
+      - name: Rig + data checks (tools/check.py)
+        working-directory: tools
+        run: python3 check.py
+
+      - name: Animation verifier (rig vs. shipped data)
+        run: node verify-anim.mjs
+
+      - name: Library screen tests
+        run: node test-library.mjs
+
+      - name: Exercise rotation tests
+        run: node test-rotate.mjs
+
+      - name: Skip / redo / persistence tests
+        run: node test-skip.mjs
+
+      - name: Finish smoke tests
+        run: node test-finish.mjs
+
+      - name: Upload verification report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: verify-report
+          path: verify-report.txt
+          if-no-files-found: ignore

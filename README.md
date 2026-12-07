@@ -1,5 +1,7 @@
 # Swift Swing
 
+![CI](https://github.com/matt-dylan/swift-swing/actions/workflows/ci.yml/badge.svg)
+
 An installable PWA for auto-run, randomized kettlebell interval workouts. Pick a muscle group and a total duration — the app builds a workout you've never done before, runs it hands-free with a big countdown, rings cues at every transition (including beeps on the final 3 seconds), and shows each exercise as an **animated vector figure from two angles** (side + front) so you always know exactly what's up.
 
 ![setup](docs/setup.png)
@@ -46,6 +48,21 @@ python3 -m http.server 8080
 3. Share menu → **Add to Home Screen**. It launches fullscreen, works offline, and keeps your workout history on-device.
 
 > Note: iOS only allows installing PWAs from `https` or localhost — for a home LAN, some browsers block the "install" prompt over plain HTTP. If your phone refuses, run it through any free static host (GitHub Pages, Netlify Drop, Cloudflare Pages) and install from there. GitHub Pages is the easiest: push this repo → Settings → Pages → deploy from branch.
+
+## Tests
+
+Every suite is dependency-free — plain `node` and `python3`, no `npm install`:
+
+```bash
+node test-library.mjs   # Moves-tab library screen: list, filters, detail, mirror
+node test-rotate.mjs    # recency-weighted exercise rotation across sessions
+node test-skip.mjs      # skip / redo / persistence round-trips
+node test-finish.mjs    # finish-summary smoke test
+node verify-anim.mjs    # verifies the shipped rig data against the renderer
+(cd tools && python3 check.py)  # data + rig integrity checks
+```
+
+GitHub Actions runs all of these on every push to `main` and every pull request (see `.github/workflows/ci.yml`).
 
 ## Project layout
 
