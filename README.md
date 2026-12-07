@@ -87,7 +87,13 @@ docs/                   preview screenshots
 
 ## Adding exercises
 
-Append an object to `EXERCISES` in `js/data.js`. Each entry has one or more **keyframe poses** — side-view figures in a 220×180 viewBox (ground at y=164) that the app morphs between while you perform the move: head center, spine (neck→hip), two arms and two legs as flat joint-coordinate arrays `[x1,y1,x2,y2,(x3,y3)]`, optional bell position. Also provide a matching **`posesFront`** array — the same number of keyframes drawn from the front (figure faces the viewer, centered on x=110) so both angles animate in sync; `F_STAND`/`fp()` helpers in data.js make this quick. Static decorations — motion arrows (`arrows`) and an optional box for step-ups (`box`, plus `boxFront` for the front view) — live on the exercise itself so they stay put while the figure moves. Set `unilateral: true` for single-arm/leg moves to get automatic L/R pairing. Copy an existing entry; the renderer does the rest.
+Poses are **generated, not hand-drawn**. Each keyframe is authored once as a 3D rig spec in `tools/poses.py`, solved by `tools/rig.py`, and projected into *both* views by `tools/emit.py` — so the side and front angles can never disagree.
+
+1. Add a metadata entry (`id`, `name`, `groups`, `level`, `cue`, `seg`, `unilateral`) to `EXERCISES` in `js/data.js` — copy a similar move, strip its pose arrays — and add the matching 3D keyframe specs for that `id` in `tools/poses.py`.
+2. Run `python3 tools/emit.py` — it fills in the pose blocks in `js/data.js` (metadata is preserved) and re-derives the motion arrows from each bell path. It errors if any exercise in `data.js` has no spec in `poses.py`.
+3. Run the checks: `node verify-anim.mjs` and `(cd tools && python3 check.py)`. CI runs both on every push, plus the app-behavior suites.
+
+For reference, the emitted frame fields in `js/data.js`: `head [x,y]` · `spine [[neck],[hip]]` · `armsF/armsB` and `legsF/legsB` as flat joint coordinates `[x1,y1,x2,y2,x3,y3]` (shoulder–elbow–wrist / hip–knee–ankle) · `kb [x,y]` bell center — in a 220×180 viewBox with ground at y=164. `poses` and `posesFront` always carry the same number of keyframes so both angles animate in sync; more keyframes give smoother loops. Set `unilateral: true` for single-arm/leg moves to get automatic L/R pairing.
 
 ## Known limitations
 

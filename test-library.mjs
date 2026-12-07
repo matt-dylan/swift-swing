@@ -104,6 +104,20 @@ console.log('\n--- 7. index.html wiring ---');
 const page = fs.readFileSync('index.html', 'utf8');
 check('library tab button present', page.includes('data-tab="library"'));
 check('library screen section present', page.includes('id="screen-library"') && page.includes('id="lib-body"'));
+check('share button in finish screen', page.includes('btn-finish-share'));
+
+console.log('\n--- 8. accessibility + finish wiring ---');
+check('Escape listener registered at boot', (doc._h.keydown || []).length >= 1);
+check('reducedMotion() false without matchMedia', R('reducedMotion()') === false);
+ctx.matchMedia = () => ({ matches: true });
+check('reducedMotion() true when emulated', R('reducedMotion()') === true);
+R('lib.ex=EXERCISES.find(e=>e.id==="swing"); renderLibrary()'); // must not crash under reduced motion
+check('renderLibrary survives reduced-motion', true);
+delete ctx.matchMedia;
+check('reducedMotion() false again after restore', R('reducedMotion()') === false);
+R('renderFinish({ts:Date.now(),group:"Full Body",mode:"interval",minutes:27,doneCount:24,total:24,completed:true,exIds:[]})');
+check('renderFinish records lastFinish for the share card', R('lastFinish && lastFinish.minutes') === 27);
+check('finish stats rendered', (els.get('#finish-stats').innerHTML || '').includes('27'));
 
 console.log(failures === 0 ? '\nALL LIBRARY CHECKS PASSED' : `\n${failures} FAILURE(S)`);
 process.exit(failures === 0 ? 0 : 1);

@@ -218,3 +218,11 @@ body[data-screen="workout"] #tabbar, body[data-screen="workout"] .screen:not(.ac
 .lib-note { color: var(--muted); font-size: 12.5px; margin-top: 10px; line-height: 1.45; }
 .lib-empty { color: var(--muted); font-size: 14px; }
 @media (max-width: 360px) { .lib-grid { grid-template-columns: 1fr; } }
+
+/* ---------- reduced motion (accessibility) ---------- */
+/* The JS loops hold a static frame under this preference; this kills the two
+   CSS-driven movements (arrow dash crawl, progress-bar tween) to match. */
+@media (prefers-reduced-motion: reduce) {
+  .kb-arrow { animation: none; }
+  #session-progress { transition: none; }
+}

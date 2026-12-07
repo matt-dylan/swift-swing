@@ -247,11 +247,26 @@ function kbGhosts(frames, cur, now, ex) {
   return out;
 }
 let lastDraw = 0;
+let staticEx = null; // reduced-motion: the exercise the held static frame was drawn for
+function reducedMotion() {
+  try { return !!(window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches); }
+  catch (e) { return false; }
+}
 function animLoop(now) {
   requestAnimationFrame(animLoop);
   if (!W || W.paused || !document.body.dataset.screen) return;
   const ex = W.animEx;
   if (!ex || !ex.poses.length) return;
+  if (reducedMotion()) { // accessibility: hold one mid-rep frame instead of animating
+    if (staticEx !== ex) {
+      staticEx = ex;
+      const t = anim.t0 + ((ex.seg || 850) * 0.5);
+      const sf = frameAt(ex.poses, t, ex);
+      const ff = ex.posesFront ? frameAt(ex.posesFront, t, ex) : null;
+      $('#exercise-art').innerHTML = renderPair(sf, ff, ex, anim.side === 'L', t, frameU(ex.poses, t, ex));
+    }
+    return;
+  }
   if (now - lastDraw < 33) return; // ~30fps cap
   lastDraw = now;
   const sf = frameAt(ex.poses, now, ex);
@@ -915,7 +930,9 @@ function currentStreak() {
   while (days.has(key(cur))) { n++; cur.setDate(cur.getDate() - 1); }
   return n;
 }
+let lastFinish = null; // most recent completed session — feeds the share card
 function renderFinish(h) {
+  lastFinish = h;
   $('#finish-stats').innerHTML = `
     <div class="stat-card"><div class="num">${h.minutes}</div><div class="lbl">Minutes</div></div>
     <div class="stat-card"><div class="num">${h.doneCount}<span class="of-total">/${h.total}</span></div><div class="lbl">Exercises</div></div>
@@ -923,6 +940,74 @@ function renderFinish(h) {
   const n = currentStreak();
   $('#finish-streak').textContent =
     n > 1 ? `🔥 ${n}-day streak — keep it rolling` : '🔥 Day 1 of your streak — see you tomorrow';
+}
+
+// ---------------- share card ----------------
+// A 1080x1080 PNG of the finish summary, drawn on a canvas: brand glyph,
+// minutes / exercises / streak, date and setup. Shared via the Web Share API
+// where available (phones), plain download everywhere else.
+function buildShareCard(h) {
+  const S = 1080;
+  const cv = document.createElement('canvas');
+  cv.width = S; cv.height = S;
+  const c = cv.getContext('2d');
+  const font = (w, px) => w + ' ' + px + 'px -apple-system, "Segoe UI", system-ui, sans-serif';
+  c.fillStyle = '#14110c'; c.fillRect(0, 0, S, S);
+  const glow = c.createRadialGradient(S / 2, 250, 60, S / 2, 250, 700);
+  glow.addColorStop(0, 'rgba(251,191,36,.18)'); glow.addColorStop(1, 'rgba(251,191,36,0)');
+  c.fillStyle = glow; c.fillRect(0, 0, S, S);
+  c.strokeStyle = '#33291a'; c.lineWidth = 3; c.strokeRect(30, 30, S - 60, S - 60);
+  // kettlebell glyph: handle arc over the body
+  c.strokeStyle = '#fbbf24'; c.lineWidth = 18; c.lineCap = 'round';
+  c.beginPath(); c.arc(S / 2, 268, 48, Math.PI, 2 * Math.PI); c.stroke();
+  c.fillStyle = '#fbbf24';
+  c.beginPath(); c.arc(S / 2, 310, 64, 0, 2 * Math.PI); c.fill();
+  c.textAlign = 'center';
+  c.fillStyle = '#fbbf24'; c.font = font(800, 46);
+  c.fillText('SWIFT SWING', S / 2, 490);
+  c.fillStyle = '#f8fafc'; c.font = font(800, 72);
+  c.fillText('Workout complete', S / 2, 580);
+  const n = currentStreak();
+  [[250, String(h.minutes), 'MINUTES'], [540, h.doneCount + '/' + h.total, 'EXERCISES'], [830, String(n), 'DAY STREAK']]
+    .forEach(([x, big, lbl]) => {
+      c.fillStyle = '#f8fafc'; c.font = font(800, big.length > 3 ? 72 : 100);
+      c.fillText(big, x, 768);
+      c.fillStyle = '#b3a284'; c.font = font(700, 30);
+      c.fillText(lbl, x, 828);
+    });
+  c.strokeStyle = '#33291a'; c.lineWidth = 3;
+  c.beginPath(); c.moveTo(240, 892); c.lineTo(S - 240, 892); c.stroke();
+  const dateStr = new Date(h.ts).toLocaleDateString(undefined, { month: 'long', day: 'numeric', year: 'numeric' });
+  c.fillStyle = '#b3a284'; c.font = font(600, 36);
+  c.fillText(dateStr + '  ·  ' + h.group + '  ·  ' + (h.mode === 'emom' ? 'EMOM' : 'Intervals'), S / 2, 966);
+  c.fillStyle = '#5c4a2a'; c.font = font(600, 28);
+  c.fillText('Randomized kettlebell intervals · works offline', S / 2, 1022);
+  return cv;
+}
+
+async function shareCard() {
+  const h = lastFinish || history[0];
+  if (!h) return;
+  let blob = null;
+  try { blob = await new Promise((res) => buildShareCard(h).toBlob(res, 'image/png')); } catch (e) { return; }
+  if (!blob) return;
+  const text = 'Finished a ' + h.minutes + '-minute ' + h.group + ' kettlebell workout — ' + h.doneCount + ' exercises.';
+  try {
+    if (typeof navigator !== 'undefined' && navigator.canShare) {
+      const file = new File([blob], 'swift-swing.png', { type: 'image/png' });
+      if (navigator.canShare({ files: [file] })) {
+        await navigator.share({ files: [file], title: 'Swift Swing', text });
+        return;
+      }
+    }
+  } catch (e) { if (e && e.name === 'AbortError') return; } // user cancelled the share sheet
+  const a = document.createElement('a'); // fallback: plain download
+  a.href = URL.createObjectURL(blob);
+  a.download = 'swift-swing-' + new Date(h.ts).toISOString().slice(0, 10) + '.png';
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(a.href), 5000);
 }
 
 // ---------------- repeat last workout ----------------
@@ -1077,6 +1162,8 @@ function buildSetup() {
   $('#btn-repeat').addEventListener('click', () => repeatLast());
   $('#btn-finish-repeat').addEventListener('click', () => { if (!W) startWorkout(); }); // settings are already the ones just used
   $('#btn-finish-done').addEventListener('click', () => showScreen('screen-setup'));
+  const fsb = $('#btn-finish-share');
+  if (fsb) fsb.addEventListener('click', shareCard);
   $('#btn-pause').addEventListener('click', pauseToggle);
   $('#btn-stop').addEventListener('click', () => { if (W && confirm('Stop this workout?')) finishWorkout(false); });
   $('#btn-skip').addEventListener('click', () => skipForward());
@@ -1171,7 +1258,7 @@ function renderHistory() {
 // card for the big animated side+front figure with its cue. It runs its own
 // rAF loop, independent of workouts — the tabbar is hidden mid-workout, so
 // the two loops can never run at the same time.
-const lib = { group: 'all', level: 0, ex: null, mirror: false, raf: 0, last: 0 };
+const lib = { group: 'all', level: 0, ex: null, mirror: false, raf: 0, last: 0, staticFor: null, lastId: null };
 const GROUP_TAG = { full: 'Full Body', upper: 'Upper', lower: 'Lower', core: 'Core' };
 const LEVEL_NAME = { 1: 'Beginner', 2: 'Intermediate', 3: 'Advanced' };
 
@@ -1185,13 +1272,24 @@ function stopLibAnim() { if (lib.raf) { cancelAnimationFrame(lib.raf); lib.raf =
 
 function startLibAnim() {
   stopLibAnim();
+  lib.staticFor = null;
   setAnimatedExercise(lib.ex, lib.mirror ? 'L' : 'R'); // resets anim.t0 — the loop's time base
   const step = (now) => {
     lib.raf = requestAnimationFrame(step);
-    if (now - lib.last < 33) return; // ~30fps cap, same as the workout loop
-    lib.last = now;
     const e = lib.ex, el = $('#lib-art');
     if (!e || !el) return;
+    if (reducedMotion()) { // accessibility: one static mid-rep frame, no motion
+      if (lib.staticFor !== e) {
+        lib.staticFor = e;
+        const t = anim.t0 + ((e.seg || 850) * 0.5);
+        const sf = frameAt(e.poses, t, e);
+        const ff = e.posesFront ? frameAt(e.posesFront, t, e) : null;
+        el.innerHTML = renderPair(sf, ff, e, lib.mirror, t, frameU(e.poses, t, e));
+      }
+      return;
+    }
+    if (now - lib.last < 33) return; // ~30fps cap, same as the workout loop
+    lib.last = now;
     const sf = frameAt(e.poses, now, e);
     const ff = e.posesFront ? frameAt(e.posesFront, now, e) : null;
     el.innerHTML = renderPair(sf, ff, e, lib.mirror, now, frameU(e.poses, now, e),
@@ -1244,7 +1342,10 @@ function renderLibrary() {
   body.innerHTML = lib.ex ? libDetailHtml(lib.ex) : libListHtml();
   if (lib.ex) {
     const back = $('#lib-back');
-    if (back) back.addEventListener('click', () => { lib.ex = null; lib.mirror = false; renderLibrary(); });
+    if (back) {
+      back.addEventListener('click', () => { lib.ex = null; lib.mirror = false; renderLibrary(); focusLibCard(); });
+      if (back.focus) back.focus(); // keyboard/AT users land inside the detail view
+    }
     qsa('#lib-body .lib-side').forEach((b) => b.addEventListener('click', () => {
       const m = b.dataset.side === 'L';
       if (m === lib.mirror) return;
@@ -1259,10 +1360,25 @@ function renderLibrary() {
     qsa('#lib-body .lib-card').forEach((el) => el.addEventListener('click', () => {
       const e = EXERCISES.find((x) => x.id === el.dataset.id);
       if (!e) return;
+      lib.lastId = e.id;
       lib.ex = e; lib.mirror = false; renderLibrary();
     }));
   }
 }
+
+function focusLibCard() {
+  if (!lib.lastId) return;
+  const card = document.querySelector('.lib-card[data-id="' + lib.lastId + '"]');
+  if (card && card.focus) card.focus(); // return focus to the card that was opened
+}
+
+// Escape closes the detail view — registered once at boot
+document.addEventListener('keydown', (ev) => {
+  if (ev.key !== 'Escape' || !lib.ex) return;
+  const scr = document.getElementById('screen-library');
+  if (!scr || !scr.classList.contains || !scr.classList.contains('active')) return;
+  lib.ex = null; lib.mirror = false; renderLibrary(); focusLibCard();
+});
 
 // ---------------- service worker ----------------
 if ('serviceWorker' in navigator) {
