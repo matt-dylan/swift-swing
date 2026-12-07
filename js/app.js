@@ -964,9 +964,11 @@ qsa('#tabbar button').forEach((btn) => btn.addEventListener('click', () => {
   if (W && btn.dataset.tab !== 'setup') return; // don't leave mid-workout by accident
   qsa('#tabbar button').forEach((b) => b.classList.remove('active'));
   btn.classList.add('active');
-  const map = { setup: 'screen-setup', history: 'screen-history', settings: 'screen-settings' };
+  const map = { setup: 'screen-setup', history: 'screen-history', settings: 'screen-settings', library: 'screen-library' };
   if (btn.dataset.tab === 'history') renderHistory();
+  if (btn.dataset.tab !== 'library') stopLibAnim(); // leaving the library freezes its animation loop
   showScreen(map[btn.dataset.tab]);
+  if (btn.dataset.tab === 'library') renderLibrary(); // after showScreen, so the loop starts on a visible screen
 }));
 
 // ---------------- UI: chips ----------------
@@ -1095,13 +1097,6 @@ function buildSetup() {
   os.addEventListener('change', () => { settings.sound = os.checked; saveSettings(); syncSoundUI(); });
   oh.addEventListener('change', () => { settings.haptics = oh.checked; saveSettings(); });
 
-  const libBtn = document.createElement('button');
-  libBtn.textContent = '📖 View all exercises (' + EXERCISES.length + ')';
-  libBtn.style.cssText = 'width:100%;margin-top:20px;padding:14px;border-radius:12px;background:#241d12;color:#f8fafc;font-size:15px;font-weight:700;border:none;cursor:pointer';
-  libBtn.addEventListener('click', () => renderPoseDebug());
-  const fp = document.querySelector('#screen-settings .fine-print');
-  if (fp) fp.parentNode.insertBefore(libBtn, fp);
-
   $('#btn-clear-history').addEventListener('click', () => {
     if (confirm('Delete all workout history?')) { history = []; saveHistory(); renderHistory(); refreshRepeat(); }
   });
@@ -1171,27 +1166,102 @@ function renderHistory() {
   }).join('');
 }
 
-// ---------------- exercise library overlay ----------------
-function renderPoseDebug() {
-  const old = document.getElementById('pose-overlay');
-  if (old) { old.remove(); return; } // toggle off
-  const wrap = document.createElement('div');
-  wrap.id = 'pose-overlay';
-  wrap.style.cssText = 'position:fixed;inset:0;z-index:99;background:#14110c;padding:16px 16px calc(16px + env(safe-area-inset-bottom));overflow:auto;color:#fff;font-family:sans-serif';
-  const closeBtn = document.createElement('button');
-  closeBtn.textContent = '✕ Close';
-  closeBtn.style.cssText = 'position:sticky;top:0;float:right;z-index:2;background:#241d12;border:none;color:#f8fafc;font-size:15px;font-weight:700;padding:10px 16px;border-radius:12px;margin-bottom:10px';
-  closeBtn.addEventListener('click', () => wrap.remove());
-  const grid = document.createElement('div');
-  grid.style.cssText = 'display:flex;flex-wrap:wrap;gap:10px';
-  grid.innerHTML = EXERCISES.map((e) => `<div style="background:#241d12;border-radius:14px;padding:8px;width:calc(50% - 6px);min-width:170px">${renderPair(e.poses[0], e.posesFront ? e.posesFront[0] : null, e, false, 0)}<div style="font-size:14px;font-weight:700;margin-top:4px">${e.name} <span style="opacity:.6">L${e.level}${e.unilateral ? ' · L/R' : ''}</span></div><div style="font-size:12px;color:#b3a284;margin-top:2px;line-height:1.35">${e.cue}</div></div>`).join('');
-  wrap.appendChild(closeBtn);
-  const h2 = document.createElement('h2');
-  h2.textContent = 'All Exercises (' + EXERCISES.length + ')';
-  h2.style.cssText = 'margin:8px 0 4px;font-size:18px';
-  wrap.appendChild(h2);
-  wrap.appendChild(grid);
-  document.body.appendChild(wrap);
+// ---------------- exercise library ----------------
+// A browsable reference (Moves tab): filter by muscle group and level, tap a
+// card for the big animated side+front figure with its cue. It runs its own
+// rAF loop, independent of workouts — the tabbar is hidden mid-workout, so
+// the two loops can never run at the same time.
+const lib = { group: 'all', level: 0, ex: null, mirror: false, raf: 0, last: 0 };
+const GROUP_TAG = { full: 'Full Body', upper: 'Upper', lower: 'Lower', core: 'Core' };
+const LEVEL_NAME = { 1: 'Beginner', 2: 'Intermediate', 3: 'Advanced' };
+
+function libPool() {
+  return EXERCISES.filter((e) =>
+    (lib.group === 'all' || e.groups.includes(lib.group)) &&
+    (!lib.level || e.level === lib.level));
+}
+
+function stopLibAnim() { if (lib.raf) { cancelAnimationFrame(lib.raf); lib.raf = 0; } }
+
+function startLibAnim() {
+  stopLibAnim();
+  setAnimatedExercise(lib.ex, lib.mirror ? 'L' : 'R'); // resets anim.t0 — the loop's time base
+  const step = (now) => {
+    lib.raf = requestAnimationFrame(step);
+    if (now - lib.last < 33) return; // ~30fps cap, same as the workout loop
+    lib.last = now;
+    const e = lib.ex, el = $('#lib-art');
+    if (!e || !el) return;
+    const sf = frameAt(e.poses, now, e);
+    const ff = e.posesFront ? frameAt(e.posesFront, now, e) : null;
+    el.innerHTML = renderPair(sf, ff, e, lib.mirror, now, frameU(e.poses, now, e),
+      kbGhosts(e.poses, sf, now, e), ff ? kbGhosts(e.posesFront, ff, now, e) : []);
+  };
+  lib.raf = requestAnimationFrame(step);
+}
+
+function libCardHtml(e) {
+  const ff = e.posesFront ? e.posesFront[0] : null;
+  const tags = ['L' + e.level + ' ' + (LEVEL_NAME[e.level] || ''), ...e.groups.map((g) => GROUP_TAG[g] || g), ...(e.unilateral ? ['L/R'] : [])];
+  return `<button class="lib-card" data-id="${e.id}">` +
+    `<div class="lib-art-mini">${renderPair(e.poses[0], ff, e, false, 0, 0)}</div>` +
+    `<div class="lib-card-name">${e.name}</div>` +
+    `<div class="lib-card-meta">${tags.map((t) => `<span class="lib-tag">${t}</span>`).join('')}</div></button>`;
+}
+
+function libListHtml() {
+  const chip = (cls, val, label, active) =>
+    `<button class="chip small ${cls}${active ? ' active' : ''}" data-val="${val}">${label}</button>`;
+  const pool = libPool();
+  const levels = [[0, 'All'], [1, '1 · ' + LEVEL_NAME[1]], [2, '2 · ' + LEVEL_NAME[2]], [3, '3 · ' + LEVEL_NAME[3]]];
+  return `<div class="section-title">Muscle group</div>
+  <div class="chip-row">${[['all', 'All'], ...GROUPS.map((g) => [g.id, GROUP_TAG[g.id] || g.label])]
+    .map(([v, l]) => chip('lib-f-group', v, l, lib.group === v)).join('')}</div>
+  <div class="section-title">Level</div>
+  <div class="chip-row">${levels.map(([v, l]) => chip('lib-f-level', v, l, lib.level === v)).join('')}</div>
+  <div class="lib-count">${pool.length} of ${EXERCISES.length} exercises</div>
+  <div class="lib-grid">${pool.map(libCardHtml).join('') || '<p class="lib-empty">No exercises match — widen the filters.</p>'}</div>`;
+}
+
+function libDetailHtml(e) {
+  const tags = [`Level ${e.level} · ${LEVEL_NAME[e.level] || ''}`, ...e.groups.map((g) => GROUP_TAG[g] || g)];
+  return `<button class="lib-back" id="lib-back">← All exercises</button>
+  <h1 class="ex-name lib-detail-name">${e.name}${e.unilateral ? ' <span class="lib-lr">L / R</span>' : ''}</h1>
+  <div class="chip-row lib-detail-tags">${tags.map((t) => `<span class="lib-tag">${t}</span>`).join('')}</div>
+  <p class="ex-cue">${e.cue}</p>
+  <div id="lib-art" class="lib-art"></div>` +
+  (e.unilateral ? `<div class="chip-row lib-side-row">
+    <button class="chip small lib-side${lib.mirror ? '' : ' active'}" data-side="R">Right side</button>
+    <button class="chip small lib-side${lib.mirror ? ' active' : ''}" data-side="L">Left side</button>
+  </div>
+  <p class="lib-note">Both sides — in a workout the app deals Left then Right back to back.</p>` : '');
+}
+
+function renderLibrary() {
+  const body = $('#lib-body');
+  if (!body) return;
+  stopLibAnim();
+  body.innerHTML = lib.ex ? libDetailHtml(lib.ex) : libListHtml();
+  if (lib.ex) {
+    const back = $('#lib-back');
+    if (back) back.addEventListener('click', () => { lib.ex = null; lib.mirror = false; renderLibrary(); });
+    qsa('#lib-body .lib-side').forEach((b) => b.addEventListener('click', () => {
+      const m = b.dataset.side === 'L';
+      if (m === lib.mirror) return;
+      lib.mirror = m;
+      setAnimatedExercise(lib.ex, m ? 'L' : 'R'); // restarts the cycle on the chosen side
+      qsa('#lib-body .lib-side').forEach((x) => x.classList.toggle('active', (x.dataset.side === 'L') === lib.mirror));
+    }));
+    startLibAnim();
+  } else {
+    qsa('#lib-body .lib-f-group').forEach((b) => b.addEventListener('click', () => { lib.group = b.dataset.val; renderLibrary(); }));
+    qsa('#lib-body .lib-f-level').forEach((b) => b.addEventListener('click', () => { lib.level = +b.dataset.val; renderLibrary(); }));
+    qsa('#lib-body .lib-card').forEach((el) => el.addEventListener('click', () => {
+      const e = EXERCISES.find((x) => x.id === el.dataset.id);
+      if (!e) return;
+      lib.ex = e; lib.mirror = false; renderLibrary();
+    }));
+  }
 }
 
 // ---------------- service worker ----------------
@@ -1211,7 +1281,6 @@ document.addEventListener('DOMContentLoaded', () => {
   applyModeUI();
   maybeOfferResume();
   requestAnimationFrame(animLoop); // pose animation driver (no-ops outside workouts)
-  if (location.search.includes('poses')) renderPoseDebug();
   // debug hooks for automated testing
   window.__kb = {
     set: (o) => { Object.assign(settings, o); applyModeUI(); refreshSummary(); },
