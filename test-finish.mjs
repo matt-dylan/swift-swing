@@ -2,8 +2,13 @@ import fs from 'node:fs'; import vm from 'node:vm';
 const data = fs.readFileSync('js/data.js','utf8');
 const app  = fs.readFileSync('js/app.js','utf8');
 
+// Count verdicts so this script can exit non-zero on any failure.
+let failures = 0;
+const verdict = (good) => { if(!good) failures++; return good ? 'OK' : 'FAIL'; };
+
 // --- minimal DOM/localStorage mock ---
 const mkEl = () => { const e = {
+
   style:{}, dataset:{}, classList:{add(){},remove(){},toggle(){}},
   children:[], textContent:'', innerHTML:'', value:'', checked:false,
   addEventListener(){}, appendChild(c){e.children.push(c)}, insertBefore(){},
@@ -91,21 +96,23 @@ const sidesAfter = vm.runInContext('JSON.stringify(W.blocks.map(b => b.side || n
 const newId = vm.runInContext('W.blocks[W.idx].ex.id', ctx);
 const newUni = vm.runInContext('!!W.blocks[W.idx].ex.unilateral', ctx);
 const a = JSON.parse(idsBefore), b2 = JSON.parse(idsAfter);
-console.log('swap changed current:', curId, '->', newId, newId !== curId ? 'OK' : 'FAIL');
-console.log('unilateral shape kept:', curUni, '->', newUni, curUni === newUni ? 'OK' : 'FAIL');
-console.log('only the swapped id changed:', a.every((id, i) => id === b2[i] || id === curId) ? 'OK' : 'FAIL');
+console.log('swap changed current:', curId, '->', newId, verdict(newId !== curId));
+console.log('unilateral shape kept:', curUni, '->', newUni, verdict(curUni === newUni));
+console.log('only the swapped id changed:', verdict(a.every((id, i) => id === b2[i] || id === curId)));
 console.log('changed count:', a.filter((id, i) => id !== b2[i]).length, '(1 = bilateral, 2 = unilateral pair)');
-console.log('sides untouched:', sidesBefore === sidesAfter ? 'OK' : 'FAIL');
+console.log('sides untouched:', verdict(sidesBefore === sidesAfter));
 const stale = vm.runInContext('W.blocks.slice(W.idx).filter(x => x.type === "work" && x.ex.id === ' + JSON.stringify(curId) + ').length', ctx);
-console.log('no stale occurrences left:', stale === 0 ? 'OK' : 'FAIL');
+console.log('no stale occurrences left:', verdict(stale === 0));
 
 // swap button disabled outside work blocks
 vm.runInContext('onPhaseStart(W.blocks.find(x => x.type === "rest"))', ctx);
-console.log('swap disabled during rest:', els.get('#btn-swap').disabled === true ? 'OK' : 'FAIL');
+console.log('swap disabled during rest:', verdict(els.get('#btn-swap').disabled === true));
 
 // ---- VOICE checks (mock has no speechSynthesis — must no-op, not crash) ----
 vm.runInContext('settings.voice = true; speak("Up next: curl")', ctx);
 vm.runInContext('stopSpeech()', ctx);
 console.log('speak()/stopSpeech() without TTS engine: no crash OK');
 vm.runInContext('finishWorkout(false)', ctx);
-console.log('ALL SMOKE CHECKS RAN');
+console.log(failures === 0 ? '\nALL SMOKE CHECKS RAN'
+                           : `\n${failures} FAILURE(S)`);
+process.exit(failures === 0 ? 0 : 1);
