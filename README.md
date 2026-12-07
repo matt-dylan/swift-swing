@@ -10,7 +10,7 @@ An installable PWA for auto-run, randomized kettlebell interval workouts. Pick a
 
 ## Features
 
-- **Muscle groups:** Full Body · Upper Body · Lower Body · Core (26 exercises, tagged and leveled). Full Body draws from *every* group so nothing gets skipped.
+- **Muscle groups:** Full Body · Upper Body · Lower Body · Core (28 exercises, tagged and leveled). Full Body draws from *every* group so nothing gets skipped.
 - **Two modes:** classic Intervals (your chosen work/rest seconds) or **EMOM** — one fixed set of moves every minute; the seconds left in each minute after your set are your rest.
 - **Total duration:** 15 / 20 / 30 / 40 min or any custom length (default 30) — the app calculates how many exercises fit
 - **Work & rest intervals:** selectable on/off seconds (default 40s work / 20s rest); leftover time is added to a final "finisher" push so you finish exactly on time

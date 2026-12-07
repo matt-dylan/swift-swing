@@ -612,8 +612,64 @@ def suitcase_deadlift():
 
 BATCH4 = {'sa-swing': sa_swing, 'suitcase-deadlift': suitcase_deadlift}
 
+
+# =============================================================== BATCH 5 =====
+# upper L3 + single-leg hinge -------------------------------------------------
+
+def push_press():
+    """Single-arm push press.  Starts at the rack -- ribs stacked over the wrist,
+    same as the press -- dips the knees a touch, then drives the bell overhead in
+    one motion: the leg drive is what makes it a push press rather than a strict
+    press.  Bell path matches the press at rack and lockout, with the dip and the
+    re-rack (bell floats back down, soft knees catch it) inserted between.  The
+    free arm hangs.  Working arm = F, matching press."""
+    out = []
+    # pelvis x/y, torso lean, bell centre (x, y, z)
+    K = [(0, 62.5, 0, (16, 84, 15)),    # rack: ribs stacked over the wrist
+         (0, 57, 3, (16, 80, 15)),      # dip: knees bend, bell yields slightly
+         (0, 61, 0, (15, 102, 15)),     # drive: legs extend, bell accelerates up
+         (0, 62.5, 0, (15, 115, 15)),   # lockout: full overhead, as the press
+         (0, 59, 2, (16, 92, 15))]      # re-rack: bell floats back, knees catch
+    for px, py, lean, b in K:
+        out.append(spec((px, py), lean=lean, feet=stance(yaw=6, width=9, fore=1),
+                        bell=b, grips={'F': GRIP}, free={'B': 'hang'},
+                        poles={'F': (-0.9, -0.5, 0)}))
+    return out
+
+
+def sl_rdl():
+    """Single-leg deadlift.  Stance on the B leg; hinge from the hip and swing the
+    F leg up behind until torso and leg are roughly level.  The bell hangs from
+    the F hand -- opposite the standing leg -- so bell-forward and leg-back
+    see-saw across the hip; the free arm hangs on the stance side.  The stance
+    knee stays softly bent (it never locks), and the trailing foot is pointed
+    along the working leg so the extension reads as one line, not a dropped foot.
+    Working arm = F; the F leg travels with it."""
+    out = []
+    # pelvis x/y, torso lean, bell centre (x, y, z), F ankle, F toe direction.
+    # Airborne toes are emitted exactly A_FOOT along the hip->ankle line so the
+    # foot points with the leg (and the foot length is exact by construction);
+    # the stand frame keeps the F foot planted, staggered.
+    K = [(0, 61, 0, (6, 44, 14), (-5, A_ANKLE, 8), None),
+         (-4, 58, 25, (12, 36, 15), (-22, 26, 8), (-0.490, -0.872, 0.0)),
+         (-12, 53, 50, (22, 28, 16), (-48, 34, 7), (-0.884, -0.467, -0.025)),
+         (-18, 50, 78, (30, 22, 16), (-56, 38, 6), (-0.952, -0.301, -0.050))]
+    B_ANK = (2, A_ANKLE, -8)
+    for px, py, lean, b, fa, d in K + list(reversed(K[1:3])):
+        f_toe = (toe_at(fa, 10) if d is None else
+                 tuple(fa[i] + A_FOOT * d[i] for i in range(3)))
+        out.append(spec((px, py), lean=lean,
+                        feet={'F': (fa, f_toe), 'B': (B_ANK, toe_at(B_ANK, 10))},
+                        bell=b, grips={'F': GRIP}, free={'B': 'hang'},
+                        poles={'F': (-1, 0, 0)}))
+    return out
+
+
+BATCH5 = {'push-press': push_press, 'sl-rdl': sl_rdl}
+
 ALL = dict(BATCH1)
 ALL.update(BATCH2)
 ALL.update(BATCH3)
 ALL.update(BATCH4)
+ALL.update(BATCH5)
 ALL['tgu'] = tgu
