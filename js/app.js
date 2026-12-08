@@ -32,11 +32,17 @@ function limb(pts) { // pts: flat [x1,y1,x2,y2,(x3,y3)] joint coordinates
   for (let i = 0; i + 1 < pts.length; i += 2) d += (d ? ' L ' : 'M ') + pts[i] + ' ' + pts[i + 1];
   return d;
 }
-function arrowHead(tipX, tipY, angleDeg) {
+// Attribute values for the arrow's head triangle. Shared by the string renderer
+// and the DOM rig so the two can never compute a different head.
+function arrowHeadAttrs(tipX, tipY, angleDeg) {
   const L = 9, sp = 0.42, a = (angleDeg * Math.PI) / 180;
   const x1 = tipX + L * Math.cos(a + Math.PI - sp), y1 = tipY + L * Math.sin(a + Math.PI - sp);
   const x2 = tipX + L * Math.cos(a + Math.PI + sp), y2 = tipY + L * Math.sin(a + Math.PI + sp);
-  return `<polygon points="${tipX},${tipY} ${x1.toFixed(1)},${y1.toFixed(1)} ${x2.toFixed(1)},${y2.toFixed(1)}" fill="${CYAN}"/>`;
+  return { points: `${tipX},${tipY} ${x1.toFixed(1)},${y1.toFixed(1)} ${x2.toFixed(1)},${y2.toFixed(1)}`, fill: CYAN };
+}
+function arrowHead(tipX, tipY, angleDeg) {
+  const a = arrowHeadAttrs(tipX, tipY, angleDeg);
+  return `<polygon points="${a.points}" fill="${a.fill}"/>`;
 }
 function pointOnArrow(ar, u) { // point at fraction u (0..1) along the arrow curve
   if (ar.from) {
@@ -121,6 +127,160 @@ function renderPair(sideFrame, frontFrame, ex, mirror, now, repPhase, sideGhosts
   if (!frontFrame) return renderPose(sideFrame, ex, false, mirror, now, repPhase, sideGhosts);
   const col = (svg, label) => `<div class="art-col">${svg}<span class="art-label">${label}</span></div>`;
   return `<div class="art-pair">${col(renderPose(sideFrame, ex, false, mirror, now, repPhase, sideGhosts), 'side')}${col(renderPose(frontFrame, ex, true, false, now, null, frontGhosts), 'front')}</div>`;
+}
+
+// ---------------- animated figure rig (reuse nodes, don't re-parse) ----------------
+// renderPair above stays the source of truth for one-off figures (library cards,
+// the next-up preview, the offline PNG tools). It is what makes the animation
+// expensive: every frame rebuilds ~4KB of HTML and ~33 elements only to throw
+// them away 30x a second. But a view's element structure is CONSTANT for a given
+// exercise — same keyframe count, same limb shapes, bell in every frame or none —
+// so the tree is built once and thereafter only attribute VALUES change.
+// test-render.mjs asserts rig output is attribute-for-attribute identical to the
+// string renderer across all 28 exercises.
+const SVG_NS = 'http://www.w3.org/2000/svg';
+function setAttrs(el, attrs) { for (const k in attrs) el.setAttribute(k, attrs[k]); }
+function svgEl(tag, attrs) { const el = document.createElementNS(SVG_NS, tag); setAttrs(el, attrs); return el; }
+// Old stub-DOM harnesses have no createElementNS; paintArt falls back to strings
+// for those instead of throwing.
+const hasSvgDom = () => typeof document !== 'undefined' && typeof document.createElementNS === 'function';
+
+function buildArrowRig(ar) {
+  const d = ar.d || `M ${ar.from[0]} ${ar.from[1]} Q ${ar.ctrl[0]} ${ar.ctrl[1]} ${ar.to[0]} ${ar.to[1]}`;
+  const path = svgEl('path', { class: 'kb-arrow', d, fill: 'none', stroke: CYAN, 'stroke-width': 3, 'stroke-dasharray': '6 7', opacity: '.85' });
+  let headAttrs;
+  if (ar.d) {
+    const m = ar.d.match(/(-?[0-9.]+)\s+(-?[0-9.]+)\s*$/);
+    headAttrs = arrowHeadAttrs(+m[1], +m[2], ar.headAngle != null ? ar.headAngle : -90);
+  } else {
+    const ang = (Math.atan2(ar.to[1] - ar.ctrl[1], ar.to[0] - ar.ctrl[0]) * 180) / Math.PI;
+    headAttrs = arrowHeadAttrs(ar.to[0], ar.to[1], ang);
+  }
+  const head = svgEl('polygon', headAttrs);
+  const c1 = svgEl('circle', { r: 5, fill: AMBER, opacity: '.22' });
+  const c2 = svgEl('circle', { r: 2.8, fill: AMBER, opacity: '.95' });
+  return { ar, path, head, c1, c2 };
+}
+
+// One view (side or front). Mirrors renderPose element-for-element, in order.
+function buildPoseRig(ex, front, tpl) {
+  const svg = svgEl('svg', { viewBox: '0 0 220 180', role: 'img', 'aria-hidden': 'true', xmlns: SVG_NS });
+  const grp = svgEl('g', { transform: 'translate(0 0) scale(1 1)' }); // identity until a left-side rep mirrors it
+  svg.appendChild(grp);
+  grp.appendChild(svgEl('line', { x1: 12, y1: GROUND + 3, x2: 208, y2: GROUND + 3, stroke: '#4a3a22', 'stroke-width': 3, 'stroke-linecap': 'round' }));
+  const box = front ? (ex && ex.boxFront) : (ex && ex.box);
+  if (box) grp.appendChild(svgEl('rect', { x: box.x, y: box.y, width: box.w, height: box.h, rx: 5, fill: '#332a1a', stroke: '#5c4a2a', 'stroke-width': 2 }));
+  const shadow = svgEl('ellipse', { cy: GROUND + 2, fill: '#000' });
+  grp.appendChild(shadow);
+  const arrows = [];
+  if (!front) for (const ar of ((ex && ex.arrows) || [])) { // side-view coordinates only
+    const r = buildArrowRig(ar); arrows.push(r);
+    grp.appendChild(r.path); grp.appendChild(r.head); grp.appendChild(r.c1); grp.appendChild(r.c2);
+  }
+  const limbEls = (list, w, op) => list.map((l) => {
+    const a = { d: limb(l), stroke: INK, fill: 'none', 'stroke-linecap': 'round', 'stroke-linejoin': 'round', 'stroke-width': w };
+    if (op) a['stroke-opacity'] = op;
+    return svgEl('path', a);
+  });
+  const back = limbEls(asLimbs(tpl.legsB), 5, '.38').concat(limbEls(asLimbs(tpl.armsB), 4.5, '.38'));
+  back.forEach((p) => grp.appendChild(p));
+  const spine = svgEl('line', { stroke: INK, 'stroke-width': 6, 'stroke-linecap': 'round' }); grp.appendChild(spine);
+  const head = svgEl('circle', { r: HEAD_R, fill: INK }); grp.appendChild(head);
+  const frontLimbs = limbEls(asLimbs(tpl.legsF), 5.5).concat(limbEls(asLimbs(tpl.armsF), 5));
+  frontLimbs.forEach((p) => grp.appendChild(p));
+  // Ghost bells lag the moving bell. Count varies 0..2 per frame, so both slots
+  // always exist and unused ones sit at opacity 0 rather than being removed.
+  const hasKb = !!(tpl && tpl.kb);
+  const ghosts = hasKb ? [svgEl('circle', { r: KB_R, fill: AMBER, opacity: 0 }), svgEl('circle', { r: KB_R, fill: AMBER, opacity: 0 })] : [];
+  ghosts.forEach((c) => grp.appendChild(c));
+  let kbRect = null, kbBall = null, kbShine = null;
+  if (hasKb) {
+    kbRect = svgEl('rect', { width: 14, height: 13, rx: 5.5, fill: AMBER });
+    kbBall = svgEl('circle', { r: KB_R, fill: AMBER });
+    kbShine = svgEl('circle', { r: 3.6, fill: '#fde68a', opacity: '.75' });
+    grp.appendChild(kbRect); grp.appendChild(kbBall); grp.appendChild(kbShine);
+  }
+  const applyLimbs = (els, src) => {
+    const L = asLimbs(src);
+    for (let i = 0; i < els.length; i++) if (L[i]) els[i].setAttribute('d', limb(L[i]));
+  };
+  return {
+    svg,
+    setMirror(m) { setAttrs(grp, { transform: m ? 'translate(220 0) scale(-1 1)' : 'translate(0 0) scale(1 1)' }); },
+    set(frame, now, repPhase, gh) {
+      const hipY = frame.spine[1][1];
+      const low = Math.max(0, Math.min(1, (hipY - 100) / 50)); // 0 standing … 1 deep/laid
+      setAttrs(shadow, { cx: frame.spine[1][0], rx: 30 + 7 * low, ry: 4.5 + 1.5 * low, opacity: 0.16 + 0.15 * low });
+      for (const a of arrows) {
+        setAttrs(a.path, { 'stroke-dashoffset': -((now / 34) % 13) }); // 13 = dash period (6 + 7)
+        const p = pointOnArrow(a.ar, repPhase == null ? 0 : repPhase);
+        // No resolvable point -> hide the comet rather than leave it parked on the
+        // previous frame's position (the string renderer omits it entirely).
+        if (p) { setAttrs(a.c1, { cx: p[0], cy: p[1], opacity: '.22' }); setAttrs(a.c2, { cx: p[0], cy: p[1], opacity: '.95' }); }
+        else { a.c1.setAttribute('opacity', 0); a.c2.setAttribute('opacity', 0); }
+      }
+      applyLimbs(back.slice(0, asLimbs(frame.legsB).length), frame.legsB);
+      applyLimbs(back.slice(asLimbs(frame.legsB).length), frame.armsB);
+      setAttrs(spine, { x1: frame.spine[0][0], y1: frame.spine[0][1], x2: frame.spine[1][0], y2: frame.spine[1][1] });
+      setAttrs(head, { cx: frame.head[0], cy: frame.head[1] });
+      applyLimbs(frontLimbs.slice(0, asLimbs(frame.legsF).length), frame.legsF);
+      applyLimbs(frontLimbs.slice(asLimbs(frame.legsF).length), frame.armsF);
+      if (!hasKb) return;
+      const g = gh || [];
+      for (let i = 0; i < ghosts.length; i++) {
+        if (g[i]) setAttrs(ghosts[i], { cx: g[i][0], cy: g[i][1], opacity: g[i][2] });
+        else ghosts[i].setAttribute('opacity', 0);
+      }
+      const k = frame.kb;
+      if (!k) return;
+      setAttrs(kbRect, { x: k[0] - 7, y: k[1] - KB_R - 11 });
+      setAttrs(kbBall, { cx: k[0], cy: k[1] });
+      setAttrs(kbShine, { cx: k[0] - 4.5, cy: k[1] - 4.5 });
+    }
+  };
+}
+
+// Side + front as live nodes, matching renderPair's layout.
+function buildPairRig(ex) {
+  const side = buildPoseRig(ex, false, ex.poses[0]);
+  const ff = ex.posesFront && ex.posesFront.length ? ex.posesFront[0] : null;
+  if (!ff) { // no front view: a single figure, no wrapper — same as renderPair
+    return { el: side.svg, set(sf, mirror, now, repPhase, sg) { side.setMirror(mirror); side.set(sf, now, repPhase, sg); } };
+  }
+  const front = buildPoseRig(ex, true, ff);
+  const wrap = document.createElement('div');
+  wrap.className = 'art-pair';
+  const col = (rig, label) => {
+    const c = document.createElement('div');
+    c.className = 'art-col';
+    c.appendChild(rig.svg);
+    const s = document.createElement('span');
+    s.className = 'art-label'; s.textContent = label;
+    c.appendChild(s);
+    wrap.appendChild(c);
+    return rig;
+  };
+  col(side, 'side'); col(front, 'front');
+  return {
+    el: wrap,
+    set(sf, ff2, mirror, now, repPhase, sg, fg) {
+      side.setMirror(mirror); side.set(sf, now, repPhase, sg);
+      if (ff2) front.set(ff2, now, null, fg);
+    }
+  };
+}
+
+// One rig per host element, rebuilt when the exercise changes.
+let artRig = null;
+function paintArt(host, ex, sf, ff, mirror, now, repPhase, sg, fg) {
+  if (!hasSvgDom()) { host.innerHTML = renderPair(sf, ff, ex, mirror, now, repPhase, sg, fg); return; }
+  if (!artRig || artRig.host !== host || artRig.ex !== ex) {
+    const rig = buildPairRig(ex);
+    host.textContent = '';
+    host.appendChild(rig.el);
+    artRig = { host, ex, rig };
+  }
+  artRig.rig.set(sf, ff, mirror, now, repPhase, sg, fg);
 }
 
 // ---------------- pose animation (keyframe morphing) ----------------
@@ -246,14 +406,18 @@ function kbGhosts(frames, cur, now, ex) {
   });
   return out;
 }
-let lastDraw = 0;
+let lastDraw = 0; // performance.now() timebase of the last drawn frame
+let animRaf = 0;  // handle of the pose-animation chain; 0 = not running
 let staticEx = null; // reduced-motion: the exercise the held static frame was drawn for
 function reducedMotion() {
   try { return !!(window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches); }
   catch (e) { return false; }
 }
-function animLoop(now) {
-  requestAnimationFrame(animLoop);
+// Draws ONE pose frame. Deliberately does NOT reschedule itself: the rAF chain is
+// owned by startAnimLoop/stopAnimLoop below, and tick() calls this directly as a
+// catch-up draw. Keeping scheduling out of the draw path is what stops a stale
+// frame from spawning a brand-new chain every time the fallback fires.
+function drawFrame(now) {
   if (!W || W.paused || !document.body.dataset.screen) return;
   const ex = W.animEx;
   if (!ex || !ex.poses.length) return;
@@ -263,7 +427,7 @@ function animLoop(now) {
       const t = anim.t0 + ((ex.seg || 850) * 0.5);
       const sf = frameAt(ex.poses, t, ex);
       const ff = ex.posesFront ? frameAt(ex.posesFront, t, ex) : null;
-      $('#exercise-art').innerHTML = renderPair(sf, ff, ex, anim.side === 'L', t, frameU(ex.poses, t, ex));
+      paintArt($('#exercise-art'), ex, sf, ff, anim.side === 'L', t, frameU(ex.poses, t, ex));
     }
     return;
   }
@@ -272,8 +436,22 @@ function animLoop(now) {
   const sf = frameAt(ex.poses, now, ex);
   const ff = ex.posesFront ? frameAt(ex.posesFront, now, ex) : null;
   const mirror = anim.side === 'L'; // base side pose shows the RIGHT side
-  $('#exercise-art').innerHTML = renderPair(sf, ff, ex, mirror, now, frameU(ex.poses, now, ex),
+  paintArt($('#exercise-art'), ex, sf, ff, mirror, now, frameU(ex.poses, now, ex),
     kbGhosts(ex.poses, sf, now, ex), ff ? kbGhosts(ex.posesFront, ff, now, ex) : []);
+}
+function animLoop(now) {
+  animRaf = requestAnimationFrame(animLoop);
+  drawFrame(now);
+}
+// Idempotent by design: a second call while the chain is live is a no-op, so the
+// chain can never stack. Pair with stopAnimLoop() on teardown/hidden.
+function startAnimLoop() {
+  if (animRaf) return;
+  lastDraw = 0; // let the first frame draw immediately
+  animRaf = requestAnimationFrame(animLoop);
+}
+function stopAnimLoop() {
+  if (animRaf) { cancelAnimationFrame(animRaf); animRaf = 0; }
 }
 
 // ---------------- audio (Web Audio bell) ----------------
@@ -316,7 +494,7 @@ function chime(kind, base = 0) {
     else if (kind === 'count') nodes = bell(987.8, base, 0.14, 0.42);   // final-3-seconds beep
   } catch (e) { /* audio unavailable */ }
   const dbg = window.__kb && window.__kb.log;
-  if (dbg) dbg.push(kind);
+  if (dbg) { if (dbg.length > 200) dbg.splice(0, dbg.length - 200); dbg.push(kind); } // bounded: a session rings hundreds of cues
   return nodes;
 }
 function buzz(pattern) { if (settings.haptics && navigator.vibrate) { try { navigator.vibrate(pattern); } catch (e) {} } }
@@ -542,7 +720,13 @@ function buildSequence() {
 
 // ---------------- engine ----------------
 let W = null; // active workout state
-const tickTimer = setInterval(tick, 50); // tight tick — countdown + phase transitions stay within ~50ms of their wall-clock times
+let tickTimer = 0; // armed only while a workout is live — see startTick/stopTick
+// Tight tick so the countdown and phase transitions stay within ~50ms of their
+// wall-clock times. Armed with the workout and cleared on finish rather than at
+// module load: tick() early-returns without a workout, so a permanently-running
+// 20Hz timer bought nothing and kept the process from ever going idle.
+function startTick() { if (!tickTimer) tickTimer = setInterval(tick, 50); }
+function stopTick() { if (tickTimer) { clearInterval(tickTimer); tickTimer = 0; } }
 
 function fmtClock(secs) {
   secs = Math.max(0, Math.round(secs));
@@ -612,6 +796,9 @@ function resumeWorkout(s) {
   document.body.dataset.screen = 'workout';
   showScreen('screen-workout');
   acquireWake();
+  // Deliberately NOT arming the tick/animation chain here: a resumed session
+  // comes back PAUSED, and both do nothing while paused. pauseToggle() arms them
+  // the moment the user actually taps Resume.
   // Come back PAUSED on the block you left, with the seconds that were on the
   // clock. Dropping you mid-rep after an unknown gap would be worse than a tap.
   W.idx = s.idx;
@@ -660,6 +847,8 @@ function startWorkout() {
   document.body.dataset.screen = 'workout';
   showScreen('screen-workout');
   acquireWake();
+  startTick();
+  startAnimLoop();
   advanceTo(0, Date.now());
 }
 
@@ -847,8 +1036,11 @@ function tick() {
   if ((b.type === 'work' || b.type === 'rest') && secs <= 3 && secs >= 1 && W.lastBeep !== secs) {
     W.lastBeep = secs; chime('count'); buzz([25]);
   }
-  // fallback draw when rAF is throttled (dimmed screen / background tab)
-  if (!W.paused && Date.now() - lastDraw > 400) animLoop(performance.now());
+  // Catch-up draw for when rAF is throttled but the page is still on screen.
+  // drawFrame() only — never animLoop() — so this cannot spawn a second chain.
+  // Both sides are performance.now(): lastDraw is a rAF timestamp, and comparing
+  // it against Date.now() (epoch ms) was always true, so this fired every tick.
+  if (!W.paused && !document.hidden && performance.now() - lastDraw > 400) drawFrame(performance.now());
   // progress bar over full session incl. ready
   let pos = 0;
   for (let i = 0; i < W.idx; i++) pos += W.blocks[i].secs;
@@ -876,6 +1068,8 @@ function pauseToggle() {
     anim.t0 += Date.now() - (W.pauseAt || Date.now()); // resume pose animation in place
     W.paused = false;
     btn.textContent = 'Pause';
+    startTick();
+    startAnimLoop();
     scheduleTransition(b); // re-arm the next cue against the new endsAt
     saveWorkout();
   } else {
@@ -884,6 +1078,7 @@ function pauseToggle() {
     W.pauseAt = Date.now();
     W.paused = true;
     btn.textContent = 'Resume';
+    stopAnimLoop(); // frozen figure: nothing to draw, so park the chain
     cancelScheduled(); // silence anything armed while paused
     saveWorkout();
   }
@@ -906,6 +1101,8 @@ function finishWorkout(completed) {
   history.unshift(entry); saveHistory();
   if (!completed) { cancelScheduled(); chime('stop'); } // completed → the high arpeggio already rang exactly at T=0 (pre-scheduled)
   W = null;
+  stopTick();
+  stopAnimLoop();
   document.title = 'Swift Swing';
   document.body.dataset.screen = '';
   if (completed) {
@@ -1038,7 +1235,14 @@ let wakeLock = null;
 async function acquireWake() {
   try { if ('wakeLock' in navigator) wakeLock = await navigator.wakeLock.request('screen'); } catch (e) {}
 }
-document.addEventListener('visibilitychange', () => { if (W && !document.hidden) acquireWake(); });
+// Park the pose-animation chain while the tab is hidden: rAF is throttled to a
+// standstill there anyway, and a stale-frame fallback would otherwise keep
+// rendering into a page nobody can see. Phase timing is untouched — tick() keeps
+// running, so blocks still advance against their wall-clock endsAt.
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden) { stopAnimLoop(); return; }
+  if (W) { acquireWake(); if (!W.paused) startAnimLoop(); }
+});
 
 // ---------------- UI: screens & tabs ----------------
 function showScreen(id) {
@@ -1284,7 +1488,7 @@ function startLibAnim() {
         const t = anim.t0 + ((e.seg || 850) * 0.5);
         const sf = frameAt(e.poses, t, e);
         const ff = e.posesFront ? frameAt(e.posesFront, t, e) : null;
-        el.innerHTML = renderPair(sf, ff, e, lib.mirror, t, frameU(e.poses, t, e));
+        paintArt(el, e, sf, ff, lib.mirror, t, frameU(e.poses, t, e));
       }
       return;
     }
@@ -1292,7 +1496,7 @@ function startLibAnim() {
     lib.last = now;
     const sf = frameAt(e.poses, now, e);
     const ff = e.posesFront ? frameAt(e.posesFront, now, e) : null;
-    el.innerHTML = renderPair(sf, ff, e, lib.mirror, now, frameU(e.poses, now, e),
+    paintArt(el, e, sf, ff, lib.mirror, now, frameU(e.poses, now, e),
       kbGhosts(e.poses, sf, now, e), ff ? kbGhosts(e.posesFront, ff, now, e) : []);
   };
   lib.raf = requestAnimationFrame(step);
@@ -1396,7 +1600,9 @@ document.addEventListener('DOMContentLoaded', () => {
   updateWeightChip();
   applyModeUI();
   maybeOfferResume();
-  requestAnimationFrame(animLoop); // pose animation driver (no-ops outside workouts)
+  // The pose-animation chain is armed per-workout (startWorkout/resumeWorkout),
+  // not at boot — an always-on rAF kept the main thread waking 60x/second on the
+  // setup screen to draw nothing.
   // debug hooks for automated testing
   window.__kb = {
     set: (o) => { Object.assign(settings, o); applyModeUI(); refreshSummary(); },
