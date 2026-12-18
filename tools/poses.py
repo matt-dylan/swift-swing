@@ -665,11 +665,42 @@ def sl_rdl():
     return out
 
 
+def alt_sa_swing():
+    """Alternating single-arm swing (hand-to-hand switch).  A coordination-heavy
+    progression on the single-arm swing: the bell floats up in one hand, hinges
+    back down, and is passed hand-to-hand at the hike to drive up the other side.
+    Both arms work inside one work block, so this is deliberately NOT unilateral.
+
+    Keyframes run F-top -> F-mid -> hike(F) -> hike(B) -> B-mid -> B-top so the
+    ping-pong reversal lands on the two swing tops (natural extremes -- the same
+    hand carries the bell up and back down) and the hand-off lands on the low
+    hike segment, where both keyframes sit at the bottom and the bell just crosses
+    the midline between the hands.  The F arc drifts the bell toward the F side
+    (+Z) and the B arc toward the B side (-Z), so the front view reads the switch.
+    Working hands alternate F/B; each arc reuses the single-arm swing's hip snap."""
+    out = []
+    # pelvis x/y, torso lean, bell centre (x, y, z), hand on the handle.
+    K = [(0, 62, 10, (40, 84, 6), 'F'),     # F top: bell floated up in F
+         (-7, 60, 34, (26, 44, 4), 'F'),    # F mid: hinging back down
+         (-18, 56, 52, (2, 26, 2), 'F'),    # hike, F still on the handle
+         (-18, 56, 52, (2, 26, -2), 'B'),   # hike, passed hand-to-hand to B
+         (-7, 60, 34, (26, 44, -4), 'B'),   # B mid: floating back up
+         (0, 62, 10, (40, 84, -6), 'B')]    # B top: bell floated up in B
+    for px, py, lean, b, hand in K:
+        other = 'B' if hand == 'F' else 'F'
+        out.append(spec((px, py), lean=lean, feet=stance(yaw=12, width=9, fore=1),
+                        bell=b, grips={hand: GRIP}, free={other: 'hang'},
+                        poles={hand: (-1, 0, 0)}))
+    return out
+
+
 BATCH5 = {'push-press': push_press, 'sl-rdl': sl_rdl}
+BATCH6 = {'alt-sa-swing': alt_sa_swing}
 
 ALL = dict(BATCH1)
 ALL.update(BATCH2)
 ALL.update(BATCH3)
 ALL.update(BATCH4)
 ALL.update(BATCH5)
+ALL.update(BATCH6)
 ALL['tgu'] = tgu
