@@ -1103,14 +1103,16 @@ function onPhaseStart(b) {
   if (nw2 && nw2.type === 'work') {
     $('#next-name').textContent = nw2.ex.name + (nw2.side ? ' (' + nw2.side + ')' : '');
     $('#next-art').innerHTML = renderPair(nw2.ex.poses[0], nw2.ex.posesFront ? nw2.ex.posesFront[0] : null, nw2.ex, false, 0);
-    $('#next-card').style.display = '';
+    $('#next-card').style.visibility = '';
   } else {
     if (b.type === 'ready') {
       const f = nextWorkBlock(1);
-      $('#next-card').style.display = '';
+      $('#next-card').style.visibility = '';
       if (f) { $('#next-name').textContent = f.ex.name + (f.side ? ' (' + f.side + ')' : ''); $('#next-art').innerHTML = renderPair(f.ex.poses[0], f.ex.posesFront ? f.ex.posesFront[0] : null, f.ex, false, 0); }
     } else {
-      $('#next-card').style.display = 'none';
+      // visibility, not display: the row keeps its height during rest, so the
+      // artwork above never grows/shrinks between work and rest
+      $('#next-card').style.visibility = 'hidden';
       $('#next-name').textContent = '';
       $('#next-art').innerHTML = '';
     }

@@ -89,7 +89,7 @@ const EXERCISES = [
   },
   {
     id: 'sa-swing', name: 'Single-Arm Swing', groups: ['full', 'lower'], level: 2, seg: 140, unilateral: true,
-    cue: 'One hand only — hinge deep and snap the hips to float the bell up to chest height. Brace hard so it can’t pull you off balance.',
+    cue: 'One hand on the bell — hinge deep, snap the hips and float it to chest height. Brace hard so it can’t pull you sideways.',
     arrows: [{ from: [106.7, 149.5], ctrl: [134.6, 137.7], to: [157.3, 93.8] }],
     poses: [
       { head: [131.8, 89.7], spine: [[120, 96], [88, 113]],
@@ -162,7 +162,7 @@ const EXERCISES = [
   },
   {
     id: 'alt-sa-swing', name: 'Alternating Single-Arm Swing', groups: ['full', 'lower'], level: 3, seg: 230,
-    cue: 'Float the bell up in one hand, hinge it back down, and pass it hand-to-hand low to drive it up the other. Both arms work in one block — brace hard.',
+    cue: 'Float the bell up in one hand, hinge it back down and pass it hand-to-hand low. Both arms work in this block — brace hard.',
     arrows: [{ from: [154.9, 100.7], ctrl: [116.7, 153.9], to: [99.8, 149.5] }],
     poses: [
       { head: [105, 53.8], spine: [[105, 67.1], [105, 103.4]],

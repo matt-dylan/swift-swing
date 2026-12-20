@@ -5,7 +5,7 @@
  * is written through to it. Bumping CACHE on any app-code deploy purges
  * the old cache on activate.
  */
-const CACHE = 'kb-cache-v28';
+const CACHE = 'kb-cache-v29';
 const SHELL = [
   './',
   './index.html',
@@ -35,7 +35,9 @@ self.addEventListener('fetch', (e) => {
   const req = e.request;
   if (req.method !== 'GET' || !req.url.startsWith(self.location.origin)) return;
   e.respondWith(
-    fetch(req)
+    // no-cache: revalidate with the server every time (cheap 304s) so a deploy is
+    // picked up on the next load instead of lingering in the HTTP cache
+    fetch(req, { cache: 'no-cache' })
       .then((res) => {
         if (res.ok) {
           const copy = res.clone();
