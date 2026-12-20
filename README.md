@@ -2,7 +2,7 @@
 
 ![CI](https://github.com/matt-dylan/swift-swing/actions/workflows/ci.yml/badge.svg)
 
-An installable PWA for auto-run, randomized kettlebell interval workouts. Pick a muscle group and a total duration — the app builds a workout you've never done before, runs it hands-free with a big countdown, rings cues at every transition (including beeps on the final 3 seconds), and shows each exercise as an **animated vector figure from two angles** (side + front) so you always know exactly what's up.
+An installable PWA for auto-run, randomized kettlebell interval workouts. Pick a muscle group and a total duration — the app builds a workout you've never done before, runs it hands-free with a big countdown, rings cues at every transition (including beeps on the final 3 seconds), and shows each exercise as a **shaped, animated vector figure from two angles** (a side view and a 3⁄4 front view) so you always know exactly what's up.
 
 ![setup](docs/setup.png)
 ![workout](docs/work.png)
@@ -16,7 +16,7 @@ An installable PWA for auto-run, randomized kettlebell interval workouts. Pick a
 - **Work & rest intervals:** selectable on/off seconds (default 40s work / 20s rest); leftover time is added to a final "finisher" push so you finish exactly on time
 - **Fully automated:** get-ready countdown → work → rest → next, all hands-free until done
 - **Sound cues (Web Audio):** bright ding-ding when work starts, low bong for rest, **beeps at 3…2…1** before every transition (each EMOM move slice too), one long steady beep when the workout is done — no audio files needed; mute toggle included
-- **Animated exercise figures:** every move is a hand-built vector figure with two or three keyframes that the app morphs between while you work, shown from **two angles at once** (side + front) so the movement reads clearly, plus motion arrows and a coaching cue. One-arm moves show a big **L / R** badge — and the other side always follows immediately so both arms get worked.
+- **Animated exercise figures:** every move is a shaped mannequin (torso mass, tapered limbs, hands, feet) posed on a real 3D rig and shown from **two angles at once** — a pure side view and a 3⁄4 front view — so both the technique and the depth read clearly. Each rep is played keyframe by keyframe (six to twelve keyframes per rep) at a realistic tempo, with a motion arrow tracing the bell's actual path and a coaching cue. One-arm moves show a big **L / R** badge — and the other side always follows immediately so both arms get worked.
 - **"Up next" during rest:** the whole exercise card switches to your *next* move (name, figure, L/R) on every rest period so you can set up before the bell rings; a small "Next" preview stays visible during work blocks too
 - **Voice announcements:** during each rest the app *speaks* your upcoming exercise ("Up next: Clean & Press, left side") using the device's built-in text-to-speech — toggleable under settings
 - **Always different:** exercises are dealt from a shuffled deck each session (no repeats until the whole pool cycles)
@@ -87,15 +87,15 @@ docs/                   preview screenshots
 
 ## Adding exercises
 
-Poses are **generated, not hand-drawn**. Each keyframe is authored once as a 3D rig spec in `tools/poses.py`, solved by `tools/rig.py`, and projected into *both* views by `tools/emit.py` — so the side and front angles can never disagree.
+Poses are **generated, not hand-drawn**. Each keyframe is authored once as a 3D rig spec in `tools/poses.py`, solved by `tools/rig.py` (two-bone IK keeps bones rigid, plants the feet and puts the hands on the bell handle), and projected into *both* views by `tools/emit.py` — so the side and 3⁄4 front angles can never disagree. The side camera looks straight at the sagittal plane; the front camera sits 30° off square so depth reads and floor work is not squashed flat. A few specs round out the rig: `roll` (side plank), `twist` (russian twist), `armang` (straight-arm holds — the bell is placed at arm's length from the shoulder, so it can never be authored out of reach), `hold(deg, out)` (straight-arm bell position: `out=0` hangs, `out=1` continues the arm line, i.e. the float at the top of a swing or an overhead lockout), and `TEMPO` (one rep in ms — the app derives `seg` from it).
 
-1. Add a metadata entry (`id`, `name`, `groups`, `level`, `cue`, `seg`, `unilateral`) to `EXERCISES` in `js/data.js` — copy a similar move, strip its pose arrays — and add the matching 3D keyframe specs for that `id` in `tools/poses.py`.
-2. Run `python3 tools/emit.py` — it fills in the pose blocks in `js/data.js` (metadata is preserved) and re-derives the motion arrows from each bell path. It errors if any exercise in `data.js` has no spec in `poses.py`.
+1. Add a metadata entry (`id`, `name`, `groups`, `level`, `cue`, `unilateral`) to `EXERCISES` in `js/data.js` — copy a similar move, strip its pose arrays — and add the matching 3D keyframe specs for that `id` in `tools/poses.py` (plus a `TEMPO` entry: one rep in ms).
+2. Run `python3 tools/emit.py` — it fills in the pose blocks in `js/data.js` (metadata is preserved), sets `seg` from `TEMPO` and the keyframe count, and re-derives the motion arrows from each bell's keyframe path. It errors if any exercise in `data.js` has no spec in `poses.py`.
 3. Run the checks: `node verify-anim.mjs` and `(cd tools && python3 check.py)`. CI runs both on every push, plus the app-behavior suites.
 
-For reference, the emitted frame fields in `js/data.js`: `head [x,y]` · `spine [[neck],[hip]]` · `armsF/armsB` and `legsF/legsB` as flat joint coordinates `[x1,y1,x2,y2,x3,y3]` (shoulder–elbow–wrist / hip–knee–ankle) · `kb [x,y]` bell center — in a 220×180 viewBox with ground at y=164. `poses` and `posesFront` always carry the same number of keyframes so both angles animate in sync; more keyframes give smoother loops. Set `unilateral: true` for single-arm/leg moves to get automatic L/R pairing.
+For reference, the emitted frame fields in `js/data.js`: `head [x,y]` · `spine [[neck],[hip]]` · `armsF/armsB` and `legsF/legsB` as flat joint coordinates `[x1,y1,x2,y2,x3,y3,x4,y4]` (shoulder–elbow–wrist / hip–knee–ankle–toe) · `kb [x,y]` bell center · `bw`/`bd` the projected shoulder-line and chest-depth vectors the renderer needs for the torso silhouette · `fc` the facing vector (nose direction) · `kn` the bell's depth relative to the shoulders — in an `0 -20 220 200` viewBox with the ground at y=170 (the extra 20 units of headroom are for overhead lockouts). `poses` and `posesFront` always carry the same number of keyframes so both angles animate in sync. Set `unilateral: true` for single-arm/leg moves to get automatic L/R pairing; `SINGLE_VIEW` drops the second view for a move the 3⁄4 angle adds nothing to (side plank); `KB_BACK` draws the bell behind the body (halo).
 
 ## Known limitations
 
 - Timer accuracy depends on the page staying in the foreground; the app requests a wake lock and re-acquires it when you return to the tab, but if your phone locks mid-workout the session pauses until you reopen it (remaining time is wall-clock based, so nothing is lost).
-- Illustrations are stylized diagrams, not photos — clear enough for the movement pattern; cue text covers the details.
+- Illustrations are stylized mannequins, not photos — clear enough for the movement pattern and its flow; cue text covers the details.

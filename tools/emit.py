@@ -22,12 +22,16 @@ def nums(vals):
 def frame_lines(fr):
     """One frame -> 4 source lines, indented 6 spaces, no trailing comma."""
     sp = fr['spine']
-    kb = ', kb: [%s]' % nums(fr['kb']) if 'kb' in fr else ''
+    tail = '        kb: [%s]' % nums(fr['kb']) if 'kb' in fr else '        '
+    if 'kn' in fr:
+        tail += ('%s kn: %s' % (', ' if 'kb' in fr else '', n(fr['kn'])))
+    if 'bw' in fr:
+        tail += ', bw: [%s], bd: [%s], fc: [%s]' % (nums(fr['bw']), nums(fr['bd']), nums(fr['fc']))
     return [
         '      { head: [%s], spine: [[%s], [%s]],' % (nums(fr['head']), nums(sp[0]), nums(sp[1])),
         '        armsF: [%s], armsB: [%s],' % (nums(fr['armsF']), nums(fr['armsB'])),
         '        legsF: [%s], legsB: [%s],' % (nums(fr['legsF']), nums(fr['legsB'])),
-        '        kb: [%s] }' % nums(fr['kb']),
+        tail + ' }',
     ]
 
 
@@ -57,25 +61,33 @@ def parse_meta(path):
 
 
 def arrow(side_frames):
+    """Motion arrow from the bell's own keyframe path: start at the first
+    keyframe, end at the farthest keyframe, and bow the quadratic through the
+    keyframe the bell actually passes halfway -- so the arrow traces the real
+    trajectory instead of an arbitrary chord."""
     bells = [f['kb'] for f in side_frames if 'kb' in f]
     if len(bells) < 2:
         return None
     a = bells[0]
-    far, ext = -1.0, None
-    for b in bells[1:]:
+    far, idx = -1.0, -1
+    for i, b in enumerate(bells[1:], 1):
         d = ((b[0] - a[0]) ** 2 + (b[1] - a[1]) ** 2) ** 0.5
         if d > far:
-            far, ext = d, b
-    if ext is None or far < 18:
+            far, idx = d, i
+    if idx < 0 or far < 18:
         return None
-    dx, dy = ext[0] - a[0], ext[1] - a[1]
-    ln = (dx * dx + dy * dy) ** 0.5
-    bow = min(0.15 * ln, 14.0)
-    mx, my = (a[0] + ext[0]) / 2.0, (a[1] + ext[1]) / 2.0
-    c1 = (mx - dy / ln * bow, my + dx / ln * bow)
-    c2 = (mx + dy / ln * bow, my - dx / ln * bow)
-    c = c1 if c1[0] <= c2[0] else c2
-    return [a, [round(c[0], 1), round(c[1], 1)], [round(ext[0], 1), round(ext[1], 1)]]
+    ext = bells[idx]
+    m = bells[max(0, idx // 2)]
+    chord_mid = ((a[0] + ext[0]) / 2.0, (a[1] + ext[1]) / 2.0)
+    bow = ((m[0] - chord_mid[0]) * 2.0, (m[1] - chord_mid[1]) * 2.0)
+    # clamp the bow so a very wide path does not fling the curve off the frame
+    bl = (bow[0] ** 2 + bow[1] ** 2) ** 0.5
+    lim = 0.75 * far
+    if bl > lim and bl > 0:
+        bow = (bow[0] * lim / bl, bow[1] * lim / bl)
+    cx = min(206.0, max(14.0, chord_mid[0] + bow[0]))
+    cy = min(156.0, max(-6.0, chord_mid[1] + bow[1]))
+    return [a, [round(cx, 1), round(cy, 1)], [round(ext[0], 1), round(ext[1], 1)]]
 
 
 HEADER = """/* Swift Swing — exercise database v5 (side + front views, rig-generated)
@@ -115,12 +127,16 @@ def main():
     for m in metas:
         sps = poses.ALL[m['id']]()
         built = [build(s) for s in sps]
-        head = ("    id: '%s', name: '%s', groups: %s, level: %s"
-                % (m['id'], m['name'], m['groups'], m['level']))
-        if m['seg']:
-            head += ', seg: %s' % m['seg']
+        n = len(sps)
+        # one rep = 2*(n-1) intervals of `seg`; TEMPO is the wall-clock rep length
+        tempo = poses.TEMPO.get(m['id'], 2400)
+        seg = int(round(tempo / (2.0 * max(1, n - 1)) / 10.0)) * 10
+        head = ("    id: '%s', name: '%s', groups: %s, level: %s, seg: %d"
+                % (m['id'], m['name'], m['groups'], m['level'], seg))
         if m['unilateral']:
             head += ', unilateral: true'
+        if m['id'] in getattr(poses, 'KB_BACK', ()):
+            head += ', kbBack: true'
         L = ['  {', head + ',']
         if m['cue']:
             L.append("    cue: '%s'," % m['cue'])
@@ -134,12 +150,13 @@ def main():
             blocks.append('\n'.join(frame_lines(b[0])))
         L.append(',\n'.join(blocks))
         L.append('    ],')
-        L.append('    posesFront: [')
-        blocks = []
-        for b in built:
-            blocks.append('\n'.join(frame_lines(b[1])))
-        L.append(',\n'.join(blocks))
-        L.append('    ]')
+        if m['id'] not in getattr(poses, 'SINGLE_VIEW', ()):
+            L.append('    posesFront: [')
+            blocks = []
+            for b in built:
+                blocks.append('\n'.join(frame_lines(b[1])))
+            L.append(',\n'.join(blocks))
+            L.append('    ]')
         L.append('  }')
         chunks.append('\n'.join(L))
     out = chunks[0] + '\n' + ',\n'.join(chunks[1:]) + '\n' + FOOTER

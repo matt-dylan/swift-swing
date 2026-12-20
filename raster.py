@@ -174,9 +174,12 @@ class Raster:
         vb = re.search(r'viewBox="([^"]+)"', svg)
         w = f(re.search(r'\swidth="([^"]+)"', svg).group(1) if re.search(r'\swidth="([^"]+)"', svg) else 220)
         h = f(re.search(r'\sheight="([^"]+)"', svg).group(1) if re.search(r'\sheight="([^"]+)"', svg) else 180)
+        self.ox = self.oy = 0.0
         if vb:
             p = [f(x) for x in NUM.findall(vb.group(1))]
-            if len(p) == 4: w, h = p[2], p[3]
+            if len(p) == 4:
+                w, h = p[2], p[3]
+                self.ox, self.oy = p[0], p[1]
         self.w, self.h = int(round(w)), int(round(h))
         self.img = Image.new('RGB', (self.w*scale, self.h*scale), bg)
         self.d = ImageDraw.Draw(self.img, 'RGBA')
@@ -187,7 +190,7 @@ class Raster:
 
     def P(self, p):
         x, y = apply(self.m, p)
-        return (x*self.scale, y*self.scale)
+        return ((x - self.ox)*self.scale, (y - self.oy)*self.scale)
 
     def walk(self, el):
         tag = el.tag.split('}')[-1]

@@ -12,7 +12,7 @@ import raster
 from PIL import Image, ImageDraw, ImageFont
 
 BG = (11, 16, 32)
-CELL_W, CELL_H = 168, 138
+CELL_W, CELL_H = 176, 160
 LBL = 16
 COLS = 4
 FRAMES = 'unsloth-tmp/frames-out.json'
@@ -52,8 +52,8 @@ def main():
         y = 26 + (i // COLS) * (CELL_H + LBL)
         side = ex['frames'][0].get('side')
         if side:
-            doc = ('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 220 180"'
-                   ' width="220" height="180">' + side + '</svg>')
+            doc = ('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 -20 220 200"'
+                   ' width="220" height="200">' + side + '</svg>')
             try:
                 cell = raster.Raster(doc, scale=3, bg=BG).img
                 im.paste(cell.resize((CELL_W - 4, CELL_H - 4), Image.LANCZOS),

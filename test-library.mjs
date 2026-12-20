@@ -60,7 +60,8 @@ console.log('\n--- 1. list view: all exercises, side+front previews ---');
 R('lib.group="all"; lib.level=0; lib.ex=null; renderLibrary()');
 const N = R('EXERCISES.length'); // derive from the data so adding a move can't break this
 check(N+' cards rendered', cards() === N, 'n='+cards());
-check((N*2)+' svgs (2 views x '+N+')', (html().match(/<svg/g)||[]).length === N*2, 'n='+(html().match(/<svg/g)||[]).length);
+// every exercise renders side + front, except single-view moves (side-plank)
+check('2 views per exercise (minus single-view moves)', (html().match(/<svg/g)||[]).length === N*2 - 1, 'n='+(html().match(/<svg/g)||[]).length);
 check('count line shows '+N+' of '+N, html().includes(N+' of '+N+' exercises'));
 check('names present', html().includes('Turkish Get-Up') && html().includes('Kettlebell Swing'));
 check('level + group + L/R tags rendered', html().includes('L2 Intermediate') && html().includes('Full Body') && html().includes('>L/R<'));

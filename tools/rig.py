@@ -12,13 +12,19 @@ Replaces hand-typed joint coordinates with real kinematics:
 
 Author space: X = forward (way the figure faces), Y = up (0 = floor),
               Z = the figure's LEFT.
+
+The renderer draws a shaped body (not a stick figure): the rig therefore also
+emits, per view, the projected shoulder-line vector (`bw`), the projected
+chest-depth vector (`bd`) and the projected facing vector (`fc`) so the
+silhouette is correct in every camera.  `kn` is the bell's camera nearness
+relative to the shoulders (used to sort the bell behind the body).
 """
 import math
 
-H = 118.0                 # stature in viewBox units
-GROUND = 164.0            # floor line in the 220x180 viewBox (matches app.js)
-HEAD_R = 9.0
-KB_R = 13.0
+H = 126.0                 # stature in viewBox units
+GROUND = 170.0            # floor line in the viewBox (matches app.js)
+HEAD_R = 8.6
+KB_R = 11.0
 
 A_ANKLE = 0.039 * H       # floor -> ankle
 A_SHANK = 0.246 * H       # ankle -> knee
@@ -28,9 +34,10 @@ A_HEAD = 0.174 * H        # shoulder -> crown
 A_UARM = 0.186 * H        # shoulder -> elbow
 A_FARM = 0.146 * H        # elbow -> wrist
 A_FOOT = 0.152 * H        # ankle -> toe
-SHO_HW = 15.0             # shoulder half-width
-HIP_HW = 10.0             # hip half-width
-GRIP = 17.0               # wrist -> bell centre, bell hanging from the hand
+SHO_HW = 15.8             # shoulder half-width
+HIP_HW = 9.6              # hip half-width
+CH_D = 9.0                # chest half-depth (front-back)
+GRIP = 16.5               # wrist -> bell centre, bell hanging from the hand
 
 D2R = math.pi / 180.0
 
@@ -63,6 +70,19 @@ def upv(lean, lat=0.0):
     """Upward direction tilted `lean` deg forward, `lat` deg toward the left."""
     t, p = lean * D2R, lat * D2R
     return (math.sin(t) * math.cos(p), math.cos(t), math.sin(t) * math.sin(p))
+
+
+def rot_about(v, k, deg):
+    """Rodrigues: rotate vector v about unit axis k by `deg` degrees."""
+    if not deg:
+        return v
+    t = deg * D2R
+    c, s = math.cos(t), math.sin(t)
+    kxv = cross(k, v)
+    kdv = vdot(k, v)
+    return (v[0] * c + kxv[0] * s + k[0] * kdv * (1 - c),
+            v[1] * c + kxv[1] * s + k[1] * kdv * (1 - c),
+            v[2] * c + kxv[2] * s + k[2] * kdv * (1 - c))
 
 
 # ------------------------------------------------------------------ IK ----
@@ -103,17 +123,37 @@ def chain(root, d1, l1, d2, l2):
 
 # ------------------------------------------------------------ projection ----
 DEPTH_SIDE = 0.20      # oblique shear so near/far limbs separate in the side view
-DEPTH_FRONT = 0.16
+YAW_FRONT = 30.0       # default 3/4 yaw of the second camera (deg)
 
 
 def proj_side(p, anchor=104.0):
+    # camera on the figure's LEFT (+z): near limbs are the +z (F) ones, which the
+    # renderer draws solid.  Forward (+x) stays to the right.
     return (anchor + p[0] + DEPTH_SIDE * p[2], GROUND - p[1])
 
 
-def proj_front(p, anchor=110.0):
-    # the app mirrors the front view, so authoring +Z (figure's left) here lands
-    # on the viewer's right -- correct anatomy for a figure facing us.
-    return (anchor - p[2] - DEPTH_FRONT * p[0], GROUND - p[1])
+def near_side(p):
+    return p[2]
+
+
+def proj_front(p, anchor=110.0, yaw=YAW_FRONT):
+    # 3/4 view: the camera sits in FRONT of the figure and swings `yaw` degrees
+    # toward its left (+z), so depth reads and floor poses are not squashed flat.
+    a = yaw * D2R
+    return (anchor + math.sin(a) * p[0] - math.cos(a) * p[2], GROUND - p[1])
+
+
+def near_front(p, yaw=YAW_FRONT):
+    a = yaw * D2R
+    return math.cos(a) * p[0] + math.sin(a) * p[2]
+
+
+def proj_vec(v, view, yaw=YAW_FRONT):
+    """Project a free 3D vector (direction only, no origin offset)."""
+    if view == 'side':
+        return (v[0] + DEPTH_SIDE * v[2], -v[1])
+    a = yaw * D2R
+    return (math.sin(a) * v[0] - math.cos(a) * v[2], -v[1])
 
 
 # ---------------------------------------------------------------- pose ----
@@ -128,12 +168,13 @@ def _v3(p, z=0.0):
 
 
 def frames_of(spec):
-    """Solve one keyframe.  Returns {'side': frame, 'front': frame} in the exact
-    flat-array shape app.js consumes (head, spine, armsF/B, legsF/B, kb).
+    """Solve one keyframe.  Returns the 3D joints for both views.
 
     spec keys
       pelvis (x,y)     hip centre; x forward, y = height above the floor
       lean, lat        torso tilt (deg): forward and sideways
+      roll             deg, roll the torso about its own axis (side plank)
+      twist            deg, rotate the shoulder girdle vs the pelvis (russian twist)
       feet   {'F':(x,y,z), 'B':...}   ankle targets (default: planted under hips)
       toes   {'F':(x,y,z), 'B':...}   toe targets (default: flat on the floor)
       bell   (x,y,z) bell centre, or None
@@ -141,6 +182,7 @@ def frames_of(spec):
       free   {'F': wrist target | ('hang',phi) | ('dir',d1,d2), 'B': ...}
       poles  {'F':(x,y,z), 'B':...}   elbow-bulge direction (default back/down)
       head   deg        extra head tilt along the torso
+      look   deg        turn the head about the torso axis (face direction)
     """
     pelvis = _v3(spec['pelvis'])
     px, py = pelvis[0], pelvis[1]
@@ -149,13 +191,20 @@ def frames_of(spec):
     u = upv(lean, lat)                                   # torso up
     L = vnorm(vsub((0, 0, 1), vmul(u, vdot(u, (0, 0, 1)))))   # shoulder/hip line
     F = vnorm(cross(u, L))                               # chest-facing direction
+    # roll about the torso axis (does not change u), then twist the shoulders
+    Lr = rot_about(L, u, spec.get('roll', 0.0))
+    Fr = cross(u, Lr)
+    Ls = rot_about(Lr, u, spec.get('twist', 0.0))
+    Fs = cross(u, Ls)
+    Fh = rot_about(Fs, u, spec.get('look', 0.0))        # face direction
+    Lh = rot_about(Ls, u, spec.get('look', 0.0))
 
     sho_c = vadd(pelvis, vmul(u, A_TRUNK))
-    hip_L, hip_R = vadd(pelvis, vmul(L, HIP_HW)), vsub(pelvis, vmul(L, HIP_HW))
-    sho_L, sho_R = vadd(sho_c, vmul(L, SHO_HW)), vsub(sho_c, vmul(L, SHO_HW))
+    hip_L, hip_R = vadd(pelvis, vmul(Lr, HIP_HW)), vsub(pelvis, vmul(Lr, HIP_HW))
+    sho_L, sho_R = vadd(sho_c, vmul(Ls, SHO_HW)), vsub(sho_c, vmul(Ls, SHO_HW))
     head = vadd(sho_c, vmul(u, A_HEAD - HEAD_R + spec.get('head', 0.0)))
     if spec.get('headshift'):
-        head = vadd(head, vmul(F, spec['headshift']))   # chin tuck / head back
+        head = vadd(head, vmul(Fs, spec['headshift']))   # chin tuck / head back
 
     # ---- optional: place the bell from a straight-arm angle ----------------
     # Authoring "arms hang 16 deg behind vertical" is how a lift is actually
@@ -164,7 +213,7 @@ def frames_of(spec):
     bell = _v3(spec['bell']) if spec.get('bell') is not None else None
     armang = spec.get('armang') or {}
     woff = _v3(spec['woff']) if spec.get('woff') is not None else (0.0, -GRIP, 0.0)
-    if bell is not None and armang:
+    if armang:                                   # author the bell from the arm
         two = 'F' in armang and 'B' in armang
         s0 = 'F' if 'F' in armang else 'B'
         th, ph = armang[s0]
@@ -174,7 +223,8 @@ def frames_of(spec):
         reach = (A_UARM + A_FARM) * 0.97
         bell = vadd(vadd(sho0, vmul(dirv(th, ph), reach)), woff)
 
-    J = {'head': head, 'sho': sho_c, 'pelvis': pelvis, 'L': L, 'F': F, 'u': u}
+    J = {'head': head, 'sho': sho_c, 'pelvis': pelvis, 'L': Lr, 'F': Fr,
+         'Ls': Ls, 'Fs': Fs, 'Fh': Fh, 'Lh': Lh, 'u': u}
 
     # ---- legs: ankle planted, knee solved forward -------------------------
     feet = spec.get('feet') or {}
@@ -186,14 +236,14 @@ def frames_of(spec):
             ank = (px + 2.0, A_ANKLE, sgn * 7.0)
         ank = _v3(ank)
         knee, ank_end = ik2(hipj, ank, A_THIGH, A_SHANK,
-                            vnorm(vadd(vmul(F, 1.0), vmul(L, 0.10 * sgn))))
+                            vnorm(vadd(vmul(Fr, 1.0), vmul(Lr, 0.10 * sgn))))
         if vlen(vsub(ank_end, ank)) > 1e-6:
             ank = ank_end          # unreachable: straighten toward it, never break bone
         toe = _v3(toes[side]) if side in toes else None
         if toe is None:
             drop = ank[1] / A_FOOT                        # level the foot on floor
             drop = min(0.95, max(0.0, drop))
-            fd = vnorm(vadd(vmul(F, math.sqrt(1 - drop * drop)), (0, -drop, 0)))
+            fd = vnorm(vadd(vmul(Fr, math.sqrt(1 - drop * drop)), (0, -drop, 0)))
             toe = vadd(ank, vmul(fd, A_FOOT))
         legs[side] = (hipj, knee, ank, tuple(toe))
     J['legs'] = legs
@@ -208,7 +258,7 @@ def frames_of(spec):
         if bell is not None and (side in grips or armang):
             g = _v3(grips[side]) if side in grips else vmul(woff, -1.0)
             target = vadd(bell, g)
-            pole = _v3(poles[side]) if side in poles else vnorm(vadd(vmul(F, -0.75), (0, -0.55, 0)))
+            pole = _v3(poles[side]) if side in poles else vnorm(vadd(vmul(Fs, -0.75), (0, -0.55, 0)))
             mid, end = ik2(sho, target, A_UARM, A_FARM, pole)
         elif side in free:
             f = free[side]
@@ -222,7 +272,7 @@ def frames_of(spec):
                 mid, end = chain(sho, dirv(*f[1]), A_UARM, dirv(*f[2]), A_FARM)
             else:
                 target = _v3(f)
-                pole = _v3(poles[side]) if side in poles else vnorm(vadd(vmul(F, -0.75), (0, -0.55, 0)))
+                pole = _v3(poles[side]) if side in poles else vnorm(vadd(vmul(Fs, -0.75), (0, -0.55, 0)))
                 mid, end = ik2(sho, target, A_UARM, A_FARM, pole)
         else:                                            # default: hang
             target = vadd(sho, (0, -(A_UARM + A_FARM) * 0.99, 0))
@@ -230,6 +280,7 @@ def frames_of(spec):
         arms[side] = (sho, mid, end)
     J['arms'] = arms
     J['bell'] = bell
+    J['sho_L'], J['sho_R'] = sho_L, sho_R
     return J
 
 
@@ -241,9 +292,20 @@ def _flat(pts, proj):
     return out
 
 
-def emit(J, anchor_side=104.0, anchor_front=110.0):
+def _vec2(v, view, yaw):
+    x, y = proj_vec(v, view, yaw)
+    return [round(x, 1), round(y, 1)]
+
+
+def emit(J, anchor_side=104.0, anchor_front=110.0, yaw=YAW_FRONT):
     """Project a solved keyframe into both views, in app.js frame format."""
-    def one(proj, side_anchor):
+    def one(view):
+        if view == 'side':
+            proj = lambda p: proj_side(p, anchor_side)
+            near = near_side
+        else:
+            proj = lambda p: proj_front(p, anchor_front, yaw)
+            near = lambda p: near_front(p, yaw)
         f = {
             'head': [round(v, 1) for v in proj(J['head'])],
             'spine': [[round(v, 1) for v in proj(J['sho'])],
@@ -252,12 +314,16 @@ def emit(J, anchor_side=104.0, anchor_front=110.0):
             'armsB': _flat(J['arms']['B'], proj),
             'legsF': _flat(J['legs']['F'], proj),
             'legsB': _flat(J['legs']['B'], proj),
+            # body-shape vectors for the renderer (see module docstring)
+            'bw': _vec2(vmul(J['Ls'], SHO_HW), view, yaw),
+            'bd': _vec2(vmul(J['Fs'], CH_D), view, yaw),
+            'fc': _vec2(J['Fh'], view, yaw),
         }
         if J['bell'] is not None:
             f['kb'] = [round(v, 1) for v in proj(J['bell'])]
+            f['kn'] = round(near(J['bell']) - near(J['sho']), 1)
         return f
-    return {'side': one(lambda p: proj_side(p, anchor_side), anchor_side),
-            'front': one(lambda p: proj_front(p, anchor_front), anchor_front)}
+    return {'side': one('side'), 'front': one('front')}
 
 
 def build(spec, **kw):

@@ -88,10 +88,13 @@ const code = data + '\n' + engine + `
       const aF = flat(f.armsF), aB = flat(f.armsB);
       const dF = Math.hypot(aF[4] - f.kb[0], aF[5] - f.kb[1]);
       const dB = Math.hypot(aB[4] - f.kb[0], aB[5] - f.kb[1]);
-      const upF = f.kb[1] - aF[5], upB = f.kb[1] - aB[5]; // +ve = wrist above bell centre (on the handle)
-      const bad = Math.max(dF, dB) > 26 || Math.min(upF, upB) < -2;
+      // The wrist sits on the handle ~16.5 units from the ball centre -- ABOVE it
+      // while the bell hangs (rack, hang) and BELOW it once the bell is locked out
+      // overhead, because the bell continues the arm line.  So the check is
+      // distance-based: on the handle ring, neither detached nor inside the ball.
+      const bad = Math.max(dF, dB) > 24 || Math.min(dF, dB) < 6;
       if (bad) fail.push('THRUSTER hand off bell ' + label + ' K' + i);
-      console.log('  ' + label + ' K' + i + ': hands->bell ' + dF.toFixed(1) + 'px / ' + dB.toFixed(1) + 'px  wrists above centre ' + upF.toFixed(1) + '/' + upB.toFixed(1) + 'px ' + (bad ? 'OFF BELL' : 'ok'));
+      console.log('  ' + label + ' K' + i + ': hands->bell ' + dF.toFixed(1) + 'px / ' + dB.toFixed(1) + 'px ' + (bad ? 'OFF BELL' : 'ok'));
     });
   }
   console.log(fail.length ? ('FAILURES: ' + fail.join(' | ')) : 'ALL CHECKS PASSED');

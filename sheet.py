@@ -4,7 +4,7 @@ from PIL import Image, ImageDraw
 import raster
 
 BG = (11, 16, 32)
-CELL_W, CELL_H = 168, 138          # on-screen cell size for a 220x180 viewBox
+CELL_W, CELL_H = 176, 160          # on-screen cell size for the 220x200 viewBox
 LBL = 16
 
 def cell(svg, w=CELL_W, h=CELL_H):
@@ -13,8 +13,8 @@ def cell(svg, w=CELL_W, h=CELL_H):
     # frames.mjs emits the renderer's *inner* markup, but Raster wants a whole
     # <svg> document to read the viewBox from. Wrap it, render at 3x, then
     # downsample so the stick figures stay smooth at cell size.
-    doc = ('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 220 180"'
-           ' width="220" height="180">' + svg + '</svg>')
+    doc = ('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 -20 220 200"'
+           ' width="220" height="200">' + svg + '</svg>')
     r = raster.Raster(doc, scale=3, bg=BG)
     return r.img.resize((w, h), Image.LANCZOS)
 

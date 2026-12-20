@@ -19,19 +19,72 @@ function shuffle(arr) {
 }
 
 // ---------------- SVG pose renderer ----------------
-const GROUND = 164, HEAD_R = 9, KB_R = 13;
+const GROUND = 170, HEAD_R = 8.6, KB_R = 11;
+const VB = '0 -20 220 200'; // 20 units of headroom for overhead lockouts
 const INK = '#f8fafc', AMBER = '#fbbf24', CYAN = '#f8fafc'; // CYAN kept as a name; arrows now draw in white/ink
+const TONE = '#dbe3ef'; // torso is a shade cooler than the limbs so an arm crossing it still reads
 
 function asLimbs(v) { // accept both [[x,y,...]] (v2) and [x,y,...] (v3 bare flat) limb lists
   if (!v || !v.length) return [];
   return Array.isArray(v[0]) ? v : [v];
 }
-
 function limb(pts) { // pts: flat [x1,y1,x2,y2,(x3,y3)] joint coordinates
   let d = '';
   for (let i = 0; i + 1 < pts.length; i += 2) d += (d ? ' L ' : 'M ') + pts[i] + ' ' + pts[i + 1];
   return d;
 }
+
+// ---- 2D vector toolkit: all pose geometry is in viewBox units ----
+function vadd(a, b) { return [a[0] + b[0], a[1] + b[1]]; }
+function vsub(a, b) { return [a[0] - b[0], a[1] - b[1]]; }
+function vmul(a, s) { return [a[0] * s, a[1] * s]; }
+function vlen(a) { return Math.hypot(a[0], a[1]); }
+function vnorm(a) { const l = vlen(a) || 1; return [a[0] / l, a[1] / l]; }
+function vperp(a) { return [-a[1], a[0]]; }
+function vdot(a, b) { return a[0] * b[0] + a[1] * b[1]; }
+function vlerp(a, b, u) { return [a[0] + (b[0] - a[0]) * u, a[1] + (b[1] - a[1]) * u]; }
+function r1(v) { return Math.round(v * 10) / 10; }
+function r2(v) { return Math.round(v * 100) / 100; }
+function fmtPt(p) { return r1(p[0]) + ' ' + r1(p[1]); }
+function polyD(pts) {
+  let d = 'M' + fmtPt(pts[0]);
+  for (let i = 1; i < pts.length; i++) d += 'L' + fmtPt(pts[i]);
+  return d + 'Z';
+}
+const CAP_K = 4; // segments per end cap (a 10-gon capsule reads as smooth at this size)
+// Tapered limb segment: the convex hull of two circles (a, ra) and (b, rb).
+function capsule(a, ra, b, rb) {
+  const dx = b[0] - a[0], dy = b[1] - a[1], L = Math.hypot(dx, dy);
+  const out = [];
+  if (L < 1e-4) {
+    for (let i = 0; i < 8; i++) { const t = i * Math.PI / 4; out.push([a[0] + Math.cos(t) * ra, a[1] + Math.sin(t) * ra]); }
+    return polyD(out);
+  }
+  const ux = dx / L, uy = dy / L, nx = -uy, ny = ux;
+  for (let i = 0; i <= CAP_K; i++) { // far cap: +n -> +u -> -n
+    const th = Math.PI * i / CAP_K, c = Math.cos(th), s = Math.sin(th);
+    out.push([b[0] + (nx * c + ux * s) * rb, b[1] + (ny * c + uy * s) * rb]);
+  }
+  for (let i = 0; i <= CAP_K; i++) { // near cap: -n -> -u -> +n
+    const th = Math.PI * i / CAP_K, c = Math.cos(th), s = Math.sin(th);
+    out.push([a[0] - (nx * c + ux * s) * ra, a[1] - (ny * c + uy * s) * ra]);
+  }
+  return polyD(out);
+}
+// Closed curve through a ring of points (quadratic, mid-point smoothing).
+function smoothD(pts) {
+  const n = pts.length;
+  if (n < 3) return polyD(pts);
+  const mid = (p, q) => [(p[0] + q[0]) / 2, (p[1] + q[1]) / 2];
+  let d = 'M' + fmtPt(mid(pts[n - 1], pts[0]));
+  for (let i = 0; i < n; i++) {
+    const p = pts[i], q = pts[(i + 1) % n];
+    d += 'Q' + fmtPt(p) + ' ' + fmtPt(mid(p, q));
+  }
+  return d + 'Z';
+}
+function toPts(flat) { const out = []; for (let i = 0; i + 1 < flat.length; i += 2) out.push([flat[i], flat[i + 1]]); return out; }
+
 // Attribute values for the arrow's head triangle. Shared by the string renderer
 // and the DOM rig so the two can never compute a different head.
 function arrowHeadAttrs(tipX, tipY, angleDeg) {
@@ -39,10 +92,6 @@ function arrowHeadAttrs(tipX, tipY, angleDeg) {
   const x1 = tipX + L * Math.cos(a + Math.PI - sp), y1 = tipY + L * Math.sin(a + Math.PI - sp);
   const x2 = tipX + L * Math.cos(a + Math.PI + sp), y2 = tipY + L * Math.sin(a + Math.PI + sp);
   return { points: `${tipX},${tipY} ${x1.toFixed(1)},${y1.toFixed(1)} ${x2.toFixed(1)},${y2.toFixed(1)}`, fill: CYAN };
-}
-function arrowHead(tipX, tipY, angleDeg) {
-  const a = arrowHeadAttrs(tipX, tipY, angleDeg);
-  return `<polygon points="${a.points}" fill="${a.fill}"/>`;
 }
 function pointOnArrow(ar, u) { // point at fraction u (0..1) along the arrow curve
   if (ar.from) {
@@ -54,71 +103,174 @@ function pointOnArrow(ar, u) { // point at fraction u (0..1) along the arrow cur
   if (n && n.length === 4) return [n[0] + (n[2] - n[0]) * u, n[1] + (n[3] - n[1]) * u];
   return null;
 }
-// The dashes crawl along the curve AND an blue comet rides the path once per
-// rep cycle in phase with the motion, so the bell's route reads as movement
-// without the arrow looking like a static decoration.
-function arrowSvg(ar, now, repPhase) {
+// The dashes crawl along the curve AND a comet rides the path once per rep
+// cycle in phase with the motion, so the bell's route reads as movement without
+// the arrow looking like a static decoration.
+function arrowEls(ar, now, repPhase) {
   const flow = -((now / 34) % 13); // 13 = dash period (6 + 7); dashes advance along the path
   const d = ar.d || `M ${ar.from[0]} ${ar.from[1]} Q ${ar.ctrl[0]} ${ar.ctrl[1]} ${ar.to[0]} ${ar.to[1]}`;
   let head;
   if (ar.d) {
     const m = ar.d.match(/(-?[0-9.]+)\s+(-?[0-9.]+)\s*$/);
-    head = arrowHead(+m[1], +m[2], ar.headAngle != null ? ar.headAngle : -90);
+    head = arrowHeadAttrs(+m[1], +m[2], ar.headAngle != null ? ar.headAngle : -90);
   } else {
     const ang = (Math.atan2(ar.to[1] - ar.ctrl[1], ar.to[0] - ar.ctrl[0]) * 180) / Math.PI;
-    head = arrowHead(ar.to[0], ar.to[1], ang);
+    head = arrowHeadAttrs(ar.to[0], ar.to[1], ang);
   }
-  let s = `<path class="kb-arrow" d="${d}" fill="none" stroke="${CYAN}" stroke-width="3" stroke-dasharray="6 7" stroke-dashoffset="${flow}" opacity=".85"/>` + head;
   const p = pointOnArrow(ar, repPhase == null ? 0 : repPhase);
-  if (p) s += `<circle cx="${p[0]}" cy="${p[1]}" r="5" fill="${AMBER}" opacity=".22"/><circle cx="${p[0]}" cy="${p[1]}" r="2.8" fill="${AMBER}" opacity=".95"/>`;
-  return s;
+  const c1 = p ? { cx: r1(p[0]), cy: r1(p[1]), r: 5, fill: AMBER, opacity: '.22' } : { cx: 0, cy: 0, r: 5, fill: AMBER, opacity: '0' };
+  const c2 = p ? { cx: r1(p[0]), cy: r1(p[1]), r: 2.8, fill: AMBER, opacity: '.95' } : { cx: 0, cy: 0, r: 2.8, fill: AMBER, opacity: '0' };
+  return [
+    { tag: 'path', attrs: { class: 'kb-arrow', d, fill: 'none', stroke: CYAN, 'stroke-width': 3, 'stroke-dasharray': '6 7', 'stroke-dashoffset': r1(flow), opacity: '.85' } },
+    { tag: 'polygon', attrs: head },
+    { tag: 'circle', attrs: c1 },
+    { tag: 'circle', attrs: c2 },
+  ];
 }
-function kbSvg(x, y) {
-  const hy = y - KB_R;
-  return `<rect x="${x - 7}" y="${hy - 11}" width="14" height="13" rx="5.5" fill="${AMBER}"/>` +
-    `<circle cx="${x}" cy="${y}" r="${KB_R}" fill="${AMBER}"/>` +
-    `<circle cx="${x - 4.5}" cy="${y - 4.5}" r="3.6" fill="#fde68a" opacity=".75"/>`;
-}
-function personSvg(p) {
-  const g = [];
-  // back limbs (lighter)
-  asLimbs(p.legsB).forEach((l) => g.push(`<path d="${limb(l)}" stroke="${INK}" stroke-opacity=".38" stroke-width="5" fill="none" stroke-linecap="round" stroke-linejoin="round"/>`));
-  asLimbs(p.armsB).forEach((a) => g.push(`<path d="${limb(a)}" stroke="${INK}" stroke-opacity=".38" stroke-width="4.5" fill="none" stroke-linecap="round" stroke-linejoin="round"/>`));
-  // spine + head
-  const s = p.spine;
-  g.push(`<line x1="${s[0][0]}" y1="${s[0][1]}" x2="${s[1][0]}" y2="${s[1][1]}" stroke="${INK}" stroke-width="6" stroke-linecap="round"/>`);
-  g.push(`<circle cx="${p.head[0]}" cy="${p.head[1]}" r="${HEAD_R}" fill="${INK}"/>`);
-  // front limbs
-  asLimbs(p.legsF).forEach((l) => g.push(`<path d="${limb(l)}" stroke="${INK}" stroke-width="5.5" fill="none" stroke-linecap="round" stroke-linejoin="round"/>`));
-  asLimbs(p.armsF).forEach((a) => g.push(`<path d="${limb(a)}" stroke="${INK}" stroke-width="5" fill="none" stroke-linecap="round" stroke-linejoin="round"/>`));
-  return g.join('');
-}
-function shadowSvg(frame) { // grounding hint: grows and darkens as the hips sink toward the floor
-  const hipY = frame.spine[1][1];
-  const low = Math.max(0, Math.min(1, (hipY - 100) / 50)); // 0 standing … 1 deep/laid
-  return `<ellipse cx="${frame.spine[1][0]}" cy="${GROUND + 2}" rx="${30 + 7 * low}" ry="${4.5 + 1.5 * low}" fill="#000" opacity="${0.16 + 0.15 * low}"/>`;
-}
-function renderPose(frame, ex, front, mirror, now, repPhase, ghosts) {
-  const parts = [];
-  parts.push(`<line x1="12" y1="${GROUND + 3}" x2="208" y2="${GROUND + 3}" stroke="#4a3a22" stroke-width="3" stroke-linecap="round"/>`);
-  if (ex && !front && ex.box) { // side-view box (step-up platform from the side)
-    const b = ex.box;
-    parts.push(`<rect x="${b.x}" y="${b.y}" width="${b.w}" height="${b.h}" rx="5" fill="#332a1a" stroke="#5c4a2a" stroke-width="2"/>`);
-  } else if (ex && front && ex.boxFront) { // box as seen from the front
-    const b = ex.boxFront;
-    parts.push(`<rect x="${b.x}" y="${b.y}" width="${b.w}" height="${b.h}" rx="5" fill="#332a1a" stroke="#5c4a2a" stroke-width="2"/>`);
+function arrowSvg(ar, now, repPhase) { return arrowEls(ar, now, repPhase).map(elStr).join(''); }
+
+// ---- body drawing: a shaped mannequin (torso mass, tapered limbs, hands, feet)
+// The rig (tools/rig.py) emits, besides the joints, the projected shoulder-line
+// vector (bw), chest-depth vector (bd) and facing vector (fc), so the torso and
+// head silhouette stay correct from any camera (side, 3/4 front, mirrored).
+const TORSO_LV = [ // [t along hip->shoulder, width factor, depth factor]
+  [-0.12, 0.84, 0.90], [0.10, 0.88, 0.96], [0.34, 0.72, 0.83],
+  [0.60, 0.85, 0.97], [0.86, 1.00, 1.00], [1.05, 0.54, 0.58]
+];
+const RAD = { thigh: [7.9, 5.8], shin: [5.8, 4.0], foot: [4.3, 2.7], uarm: [5.6, 4.6], farm: [4.6, 3.8], neck: [4.6, 3.5], hand: 4.1, nose: [2.6, 1.8] };
+function limbFill(fill, op) { return op ? { fill, 'fill-opacity': op } : { fill }; }
+
+function torsoD(f) {
+  const neck = f.spine[0], hip = f.spine[1];
+  const dv = vsub(neck, hip), L = vlen(dv) || 1e-6;
+  const axis = [dv[0] / L, dv[1] / L], n = [-axis[1], axis[0]];
+  const bw = f.bw || [-15, 0], bd = f.bd || [0, -2];
+  const bwN = vdot(bw, n), bdN = vdot(bd, n);
+  const left = [], right = [];
+  for (let i = 0; i < TORSO_LV.length; i++) {
+    const t = TORSO_LV[i][0], wf = TORSO_LV[i][1], df = TORSO_LV[i][2];
+    const c = [hip[0] + axis[0] * t * L, hip[1] + axis[1] * t * L];
+    const hw = Math.sqrt(wf * bwN * wf * bwN + df * bdN * df * bdN);
+    left.push([c[0] + n[0] * hw, c[1] + n[1] * hw]);
+    right.push([c[0] - n[0] * hw, c[1] - n[1] * hw]);
   }
-  parts.push(shadowSvg(frame));
-  if (!front) // arrows are side-view coordinates only
-    ((ex && ex.arrows) || []).forEach((ar) => parts.push(arrowSvg(ar, now, repPhase)));
-  parts.push(personSvg(frame));
-  if (frame.kb) // ghost bells lag the moving bell, tracing its path
-    (ghosts || []).forEach((g) => parts.push(`<circle cx="${g[0]}" cy="${g[1]}" r="${KB_R}" fill="${AMBER}" opacity="${g[2]}"/>`));
-  if (frame.kb) parts.push(kbSvg(frame.kb[0], frame.kb[1]));
-  const body = parts.join('');
+  return smoothD(left.concat(right.reverse()));
+}
+function legEls(flat, op) {
+  const pt = toPts(flat);
+  const out = [];
+  if (pt.length >= 3) {
+    out.push({ tag: 'path', attrs: Object.assign({ d: capsule(pt[0], RAD.thigh[0], pt[1], RAD.thigh[1]) }, limbFill(INK, op)) });
+    out.push({ tag: 'path', attrs: Object.assign({ d: capsule(pt[1], RAD.shin[0], pt[2], RAD.shin[1]) }, limbFill(INK, op)) });
+    out.push({ tag: 'path', attrs: Object.assign({ d: capsule(pt[2], RAD.foot[0], pt.length > 3 ? pt[3] : pt[2], RAD.foot[1]) }, limbFill(INK, op)) });
+  } else {
+    for (let i = 0; i < 3; i++) out.push({ tag: 'path', attrs: { d: '', fill: 'none' } });
+  }
+  return out;
+}
+function armEls(flat, op) {
+  const pt = toPts(flat);
+  const out = [];
+  if (pt.length >= 3) {
+    out.push({ tag: 'path', attrs: Object.assign({ d: capsule(pt[0], RAD.uarm[0], pt[1], RAD.uarm[1]) }, limbFill(INK, op)) });
+    out.push({ tag: 'path', attrs: Object.assign({ d: capsule(pt[1], RAD.farm[0], pt[2], RAD.farm[1]) }, limbFill(INK, op)) });
+  } else {
+    out.push({ tag: 'path', attrs: { d: '', fill: 'none' } });
+    out.push({ tag: 'path', attrs: { d: '', fill: 'none' } });
+  }
+  return out;
+}
+function kbEls(x, y) {
+  // handle arch (stroked) -> bell body (filled, flat base) -> highlight
+  const handle = { tag: 'path', attrs: {
+    d: 'M' + fmtPt([x - 6.2, y - 8]) + 'C' + fmtPt([x - 8.4, y - 21]) + ' ' + fmtPt([x + 8.4, y - 21]) + ' ' + fmtPt([x + 6.2, y - 8]),
+    fill: 'none', stroke: AMBER, 'stroke-width': 4.4, 'stroke-linecap': 'round' } };
+  const body = { tag: 'path', attrs: {
+    d: 'M' + fmtPt([x - 10.2, y + 4.2]) + 'C' + fmtPt([x - 11.4, y - 4]) + ' ' + fmtPt([x - 6.4, y - 11]) + ' ' + fmtPt([x, y - 11]) +
+       'C' + fmtPt([x + 6.4, y - 11]) + ' ' + fmtPt([x + 11.4, y - 4]) + ' ' + fmtPt([x + 10.2, y + 4.2]) +
+       'C' + fmtPt([x + 9.8, y + 8.2]) + ' ' + fmtPt([x + 8.2, y + 10.2]) + ' ' + fmtPt([x + 6, y + 10.2]) +
+       'L' + fmtPt([x - 6, y + 10.2]) +
+       'C' + fmtPt([x - 8.2, y + 10.2]) + ' ' + fmtPt([x - 9.8, y + 8.2]) + ' ' + fmtPt([x - 10.2, y + 4.2]) + 'Z',
+    fill: AMBER } };
+  const shine = { tag: 'circle', attrs: { cx: r1(x - 4.2), cy: r1(y - 3.2), r: 2.9, fill: '#fde68a', opacity: '.55' } };
+  return [handle, body, shine];
+}
+
+// The whole figure + scene as an ordered list of SVG elements. Both the string
+// renderer and the DOM rig consume THIS list, so they can never drift apart.
+// Element count/order is constant for every frame of one exercise: the rig
+// builds the nodes once and only mutates attributes afterwards.
+function bodyEls(f, ex, front, now, repPhase, ghosts) {
+  const out = [];
+  const push = (tag, attrs) => out.push({ tag, attrs });
+  push('line', { x1: 12, y1: GROUND + 3, x2: 208, y2: GROUND + 3, stroke: '#4a3a22', 'stroke-width': 3, 'stroke-linecap': 'round' });
+  const box = front ? (ex && ex.boxFront) : (ex && ex.box);
+  if (box) push('rect', { x: box.x, y: box.y, width: box.w, height: box.h, rx: 5, fill: '#332a1a', stroke: '#5c4a2a', 'stroke-width': 2 });
+
+  // ---- contact shadows ----
+  const lf = toPts(asLimbs(f.legsF)[0] || []), lb = toPts(asLimbs(f.legsB)[0] || []);
+  const neck = f.spine[0], hip = f.spine[1];
+  const xs = [hip[0], neck[0]];
+  [lf, lb].forEach((P) => P.forEach((p) => xs.push(p[0])));
+  const minx = Math.min.apply(null, xs), maxx = Math.max.apply(null, xs);
+  const low = Math.max(0, Math.min(1, (hip[1] - 96) / 56)); // 0 standing ... 1 laid/deep
+  push('ellipse', { cx: r1((minx + maxx) / 2), cy: GROUND + 2, rx: r1(Math.max(16, (maxx - minx) / 2 + 4)), ry: r1(3.6 + 1.6 * low), fill: '#000', opacity: r2(0.24 + 0.18 * low) });
+  for (let i = 0; i < 2; i++) { // one small contact shadow per planted foot
+    const P = i ? lb : lf;
+    const ank = P.length >= 3 ? P[2] : null;
+    const on = ank && Math.abs(ank[1] - (GROUND - 4.5)) < 10;
+    push('ellipse', on ? { cx: r1(ank[0] + 5), cy: GROUND + 2, rx: 11, ry: 2.4, fill: '#000', opacity: '.30' }
+                       : { cx: 0, cy: 0, rx: 0, ry: 0, fill: '#000', opacity: '0' });
+  }
+
+  // ---- motion arrows (side view coordinates only) ----
+  if (!front) for (const ar of ((ex && ex.arrows) || [])) arrowEls(ar, now, repPhase).forEach((e) => out.push(e));
+
+  // ---- figure: far side -> torso -> head -> near side -> bell -> hands ----
+  const k = f.kb, kbBack = !!(ex && ex.kbBack);
+  legEls(asLimbs(f.legsB)[0] || [], '.42').forEach((e) => out.push(e));
+  armEls(asLimbs(f.armsB)[0] || [], '.42').forEach((e) => out.push(e));
+  if (k && kbBack) kbEls(k[0], k[1]).forEach((e) => out.push(e));
+
+  push('path', { d: torsoD(f), fill: TONE });
+  push('path', { d: capsule(neck, RAD.neck[0], f.head, RAD.neck[1]), fill: INK });
+  push('circle', { cx: r1(f.head[0]), cy: r1(f.head[1]), r: HEAD_R, fill: INK });
+  const fc = f.fc || [0, 0];
+  if (vlen(fc) > 0.35) { // nose/brow bump oriented by the facing vector; hidden when face-on
+    const fu = vnorm(fc);
+    push('path', { d: capsule([f.head[0] + fu[0] * (HEAD_R - 1.6), f.head[1] + fu[1] * (HEAD_R - 1.6)], RAD.nose[0],
+                              [f.head[0] + fu[0] * (HEAD_R + 2.3), f.head[1] + fu[1] * (HEAD_R + 2.3)], RAD.nose[1]), fill: INK });
+  } else push('path', { d: '', fill: 'none', opacity: '0' });
+
+  legEls(asLimbs(f.legsF)[0] || [], null).forEach((e) => out.push(e));
+  armEls(asLimbs(f.armsF)[0] || [], null).forEach((e) => out.push(e));
+  if (k && !kbBack) kbEls(k[0], k[1]).forEach((e) => out.push(e));
+
+  // hands sit ON the handle, so they draw over the bell
+  const wF = toPts(asLimbs(f.armsF)[0] || []), wB = toPts(asLimbs(f.armsB)[0] || []);
+  const hB = wB.length >= 3 ? wB[2] : null, hF = wF.length >= 3 ? wF[2] : null;
+  push('circle', hB ? Object.assign({ cx: r1(hB[0]), cy: r1(hB[1]), r: RAD.hand }, limbFill(INK, '.42')) : { cx: 0, cy: 0, r: 0, fill: 'none' });
+  push('circle', hF ? Object.assign({ cx: r1(hF[0]), cy: r1(hF[1]), r: RAD.hand }, limbFill(INK, null)) : { cx: 0, cy: 0, r: 0, fill: 'none' });
+
+  // ghost bells lag the moving bell, tracing its path (fixed 2 slots)
+  const g = ghosts || [];
+  for (let i = 0; i < 2; i++) {
+    push('circle', g[i] ? { cx: r1(g[i][0]), cy: r1(g[i][1]), r: KB_R, fill: AMBER, opacity: g[i][2] } : { cx: 0, cy: 0, r: KB_R, fill: AMBER, opacity: '0' });
+  }
+  return out;
+}
+function elStr(e) {
+  let s = '<' + e.tag;
+  for (const k in e.attrs) s += ' ' + k + '="' + e.attrs[k] + '"';
+  return s + '/>';
+}
+// Kept for callers that still build a bell on its own (offline tools).
+function kbSvg(x, y) { return kbEls(x, y).map(elStr).join(''); }
+function renderPose(frame, ex, front, mirror, now, repPhase, ghosts) {
+  const body = bodyEls(frame, ex, front, now, repPhase, ghosts).map(elStr).join('');
   // LEFT-side reps mirror the side view (base side pose shows the right side)
   const out = mirror ? `<g transform="translate(220 0) scale(-1 1)">${body}</g>` : body;
-  return `<svg viewBox="0 0 220 180" role="img" aria-hidden="true" xmlns="http://www.w3.org/2000/svg">${out}</svg>`;
+  return `<svg viewBox="${VB}" role="img" aria-hidden="true" xmlns="http://www.w3.org/2000/svg">${out}</svg>`;
 }
 
 // Side + front views side by side (falls back to a single side figure when an
@@ -131,13 +283,11 @@ function renderPair(sideFrame, frontFrame, ex, mirror, now, repPhase, sideGhosts
 
 // ---------------- animated figure rig (reuse nodes, don't re-parse) ----------------
 // renderPair above stays the source of truth for one-off figures (library cards,
-// the next-up preview, the offline PNG tools). It is what makes the animation
-// expensive: every frame rebuilds ~4KB of HTML and ~33 elements only to throw
-// them away 30x a second. But a view's element structure is CONSTANT for a given
-// exercise — same keyframe count, same limb shapes, bell in every frame or none —
-// so the tree is built once and thereafter only attribute VALUES change.
+// the next-up preview, the offline PNG tools). buildPoseRig builds the SAME
+// element list once from the exercise's first keyframe and thereafter only
+// mutates attribute VALUES: the structure is constant for a given exercise.
 // test-render.mjs asserts rig output is attribute-for-attribute identical to the
-// string renderer across all 28 exercises.
+// string renderer across every exercise x view x sample time.
 const SVG_NS = 'http://www.w3.org/2000/svg';
 function setAttrs(el, attrs) { for (const k in attrs) el.setAttribute(k, attrs[k]); }
 function svgEl(tag, attrs) { const el = document.createElementNS(SVG_NS, tag); setAttrs(el, attrs); return el; }
@@ -145,97 +295,21 @@ function svgEl(tag, attrs) { const el = document.createElementNS(SVG_NS, tag); s
 // for those instead of throwing.
 const hasSvgDom = () => typeof document !== 'undefined' && typeof document.createElementNS === 'function';
 
-function buildArrowRig(ar) {
-  const d = ar.d || `M ${ar.from[0]} ${ar.from[1]} Q ${ar.ctrl[0]} ${ar.ctrl[1]} ${ar.to[0]} ${ar.to[1]}`;
-  const path = svgEl('path', { class: 'kb-arrow', d, fill: 'none', stroke: CYAN, 'stroke-width': 3, 'stroke-dasharray': '6 7', opacity: '.85' });
-  let headAttrs;
-  if (ar.d) {
-    const m = ar.d.match(/(-?[0-9.]+)\s+(-?[0-9.]+)\s*$/);
-    headAttrs = arrowHeadAttrs(+m[1], +m[2], ar.headAngle != null ? ar.headAngle : -90);
-  } else {
-    const ang = (Math.atan2(ar.to[1] - ar.ctrl[1], ar.to[0] - ar.ctrl[0]) * 180) / Math.PI;
-    headAttrs = arrowHeadAttrs(ar.to[0], ar.to[1], ang);
-  }
-  const head = svgEl('polygon', headAttrs);
-  const c1 = svgEl('circle', { r: 5, fill: AMBER, opacity: '.22' });
-  const c2 = svgEl('circle', { r: 2.8, fill: AMBER, opacity: '.95' });
-  return { ar, path, head, c1, c2 };
-}
-
 // One view (side or front). Mirrors renderPose element-for-element, in order.
 function buildPoseRig(ex, front, tpl) {
-  const svg = svgEl('svg', { viewBox: '0 0 220 180', role: 'img', 'aria-hidden': 'true', xmlns: SVG_NS });
+  const svg = svgEl('svg', { viewBox: VB, role: 'img', 'aria-hidden': 'true', xmlns: SVG_NS });
   const grp = svgEl('g', { transform: 'translate(0 0) scale(1 1)' }); // identity until a left-side rep mirrors it
   svg.appendChild(grp);
-  grp.appendChild(svgEl('line', { x1: 12, y1: GROUND + 3, x2: 208, y2: GROUND + 3, stroke: '#4a3a22', 'stroke-width': 3, 'stroke-linecap': 'round' }));
-  const box = front ? (ex && ex.boxFront) : (ex && ex.box);
-  if (box) grp.appendChild(svgEl('rect', { x: box.x, y: box.y, width: box.w, height: box.h, rx: 5, fill: '#332a1a', stroke: '#5c4a2a', 'stroke-width': 2 }));
-  const shadow = svgEl('ellipse', { cy: GROUND + 2, fill: '#000' });
-  grp.appendChild(shadow);
-  const arrows = [];
-  if (!front) for (const ar of ((ex && ex.arrows) || [])) { // side-view coordinates only
-    const r = buildArrowRig(ar); arrows.push(r);
-    grp.appendChild(r.path); grp.appendChild(r.head); grp.appendChild(r.c1); grp.appendChild(r.c2);
-  }
-  const limbEls = (list, w, op) => list.map((l) => {
-    const a = { d: limb(l), stroke: INK, fill: 'none', 'stroke-linecap': 'round', 'stroke-linejoin': 'round', 'stroke-width': w };
-    if (op) a['stroke-opacity'] = op;
-    return svgEl('path', a);
-  });
-  const back = limbEls(asLimbs(tpl.legsB), 5, '.38').concat(limbEls(asLimbs(tpl.armsB), 4.5, '.38'));
-  back.forEach((p) => grp.appendChild(p));
-  const spine = svgEl('line', { stroke: INK, 'stroke-width': 6, 'stroke-linecap': 'round' }); grp.appendChild(spine);
-  const head = svgEl('circle', { r: HEAD_R, fill: INK }); grp.appendChild(head);
-  const frontLimbs = limbEls(asLimbs(tpl.legsF), 5.5).concat(limbEls(asLimbs(tpl.armsF), 5));
-  frontLimbs.forEach((p) => grp.appendChild(p));
-  // Ghost bells lag the moving bell. Count varies 0..2 per frame, so both slots
-  // always exist and unused ones sit at opacity 0 rather than being removed.
-  const hasKb = !!(tpl && tpl.kb);
-  const ghosts = hasKb ? [svgEl('circle', { r: KB_R, fill: AMBER, opacity: 0 }), svgEl('circle', { r: KB_R, fill: AMBER, opacity: 0 })] : [];
-  ghosts.forEach((c) => grp.appendChild(c));
-  let kbRect = null, kbBall = null, kbShine = null;
-  if (hasKb) {
-    kbRect = svgEl('rect', { width: 14, height: 13, rx: 5.5, fill: AMBER });
-    kbBall = svgEl('circle', { r: KB_R, fill: AMBER });
-    kbShine = svgEl('circle', { r: 3.6, fill: '#fde68a', opacity: '.75' });
-    grp.appendChild(kbRect); grp.appendChild(kbBall); grp.appendChild(kbShine);
-  }
-  const applyLimbs = (els, src) => {
-    const L = asLimbs(src);
-    for (let i = 0; i < els.length; i++) if (L[i]) els[i].setAttribute('d', limb(L[i]));
-  };
+  const els = bodyEls(tpl, ex, front, 0, 0, []).map((p) => { const el = svgEl(p.tag, p.attrs); grp.appendChild(el); return el; });
   return {
     svg,
     setMirror(m) { setAttrs(grp, { transform: m ? 'translate(220 0) scale(-1 1)' : 'translate(0 0) scale(1 1)' }); },
     set(frame, now, repPhase, gh) {
-      const hipY = frame.spine[1][1];
-      const low = Math.max(0, Math.min(1, (hipY - 100) / 50)); // 0 standing … 1 deep/laid
-      setAttrs(shadow, { cx: frame.spine[1][0], rx: 30 + 7 * low, ry: 4.5 + 1.5 * low, opacity: 0.16 + 0.15 * low });
-      for (const a of arrows) {
-        setAttrs(a.path, { 'stroke-dashoffset': -((now / 34) % 13) }); // 13 = dash period (6 + 7)
-        const p = pointOnArrow(a.ar, repPhase == null ? 0 : repPhase);
-        // No resolvable point -> hide the comet rather than leave it parked on the
-        // previous frame's position (the string renderer omits it entirely).
-        if (p) { setAttrs(a.c1, { cx: p[0], cy: p[1], opacity: '.22' }); setAttrs(a.c2, { cx: p[0], cy: p[1], opacity: '.95' }); }
-        else { a.c1.setAttribute('opacity', 0); a.c2.setAttribute('opacity', 0); }
+      const cur = bodyEls(frame, ex, front, now, repPhase, gh);
+      for (let i = 0; i < els.length && i < cur.length; i++) {
+        const a = cur[i].attrs;
+        for (const k in a) if (els[i].getAttribute(k) !== String(a[k])) els[i].setAttribute(k, a[k]);
       }
-      applyLimbs(back.slice(0, asLimbs(frame.legsB).length), frame.legsB);
-      applyLimbs(back.slice(asLimbs(frame.legsB).length), frame.armsB);
-      setAttrs(spine, { x1: frame.spine[0][0], y1: frame.spine[0][1], x2: frame.spine[1][0], y2: frame.spine[1][1] });
-      setAttrs(head, { cx: frame.head[0], cy: frame.head[1] });
-      applyLimbs(frontLimbs.slice(0, asLimbs(frame.legsF).length), frame.legsF);
-      applyLimbs(frontLimbs.slice(asLimbs(frame.legsF).length), frame.armsF);
-      if (!hasKb) return;
-      const g = gh || [];
-      for (let i = 0; i < ghosts.length; i++) {
-        if (g[i]) setAttrs(ghosts[i], { cx: g[i][0], cy: g[i][1], opacity: g[i][2] });
-        else ghosts[i].setAttribute('opacity', 0);
-      }
-      const k = frame.kb;
-      if (!k) return;
-      setAttrs(kbRect, { x: k[0] - 7, y: k[1] - KB_R - 11 });
-      setAttrs(kbBall, { cx: k[0], cy: k[1] });
-      setAttrs(kbShine, { cx: k[0] - 4.5, cy: k[1] - 4.5 });
     }
   };
 }
@@ -245,7 +319,7 @@ function buildPairRig(ex) {
   const side = buildPoseRig(ex, false, ex.poses[0]);
   const ff = ex.posesFront && ex.posesFront.length ? ex.posesFront[0] : null;
   if (!ff) { // no front view: a single figure, no wrapper — same as renderPair
-    return { el: side.svg, set(sf, mirror, now, repPhase, sg) { side.setMirror(mirror); side.set(sf, now, repPhase, sg); } };
+    return { el: side.svg, set(sf, ff2, mirror, now, repPhase, sg) { side.setMirror(mirror); side.set(sf, now, repPhase, sg); } };
   }
   const front = buildPoseRig(ex, true, ff);
   const wrap = document.createElement('div');
@@ -318,12 +392,16 @@ function arcLimb(a, b, u) {
 function lerpPose(A, B, u) {
   const L = (p1, p2) => [p1[0] + (p2[0] - p1[0]) * u, p1[1] + (p2[1] - p1[1]) * u];
   const limbL = (a, b) => arcLimb(a, b, u); // rigid bones, not rubber ones
+  // body-shape vectors (see tools/rig.py): lerp when both frames carry them
+  const Lv = (a, b) => (a && b) ? vlerp(a, b, u) : (b || a || null);
   return {
     head: L(A.head, B.head),
     spine: [L(A.spine[0], B.spine[0]), L(A.spine[1], B.spine[1])],
     armsF: limbL(A.armsF, B.armsF), armsB: limbL(A.armsB, B.armsB),
     legsF: limbL(A.legsF, B.legsF), legsB: limbL(A.legsB, B.legsB),
-    kb: (A.kb && B.kb) ? L(A.kb, B.kb) : null
+    kb: (A.kb && B.kb) ? L(A.kb, B.kb) : null,
+    bw: Lv(A.bw, B.bw), bd: Lv(A.bd, B.bd), fc: Lv(A.fc, B.fc),
+    kn: ((A.kn || 0) + ((B.kn || 0) - (A.kn || 0)) * u)
   };
 }
 // One fluid motion, no pauses: t sweeps the whole path A -> ... -> last -> A
@@ -943,8 +1021,23 @@ function swapCurrent() {
     if (x.type === 'work' && x.ex && x.ex.id === oldId) x.ex = pick; // NOTE: compare against oldId, not b.ex — b.ex is replaced on the first pass
   }
   chime('ready'); buzz([60]); // "got it" confirmation over the swap
+  restartBlockTimer(b); // the new move starts with a full work period
   W.quiet = true; onPhaseStart(b); W.quiet = false; // repaint the card without the work-start buzz
   saveWorkout();
+}
+
+// Give the current block its whole duration again (Swap: the new move starts from
+// zero instead of inheriting the old move's countdown).  Mirrors pause/resume —
+// a paused block stores the restart in frozenRemain, which resume turns back into
+// endsAt; a running block re-arms its end-of-block cue for the new end time.
+function restartBlockTimer(b) {
+  const now = Date.now();
+  b.endsAt = now + b.secs * 1000;
+  W.lastBeep = 0; W.lastTick = null; // 3-2-1 beeps ring again for the fresh period
+  if (W.paused) { W.frozenRemain = b.secs * 1000; W.pauseAt = now; }
+  else scheduleTransition(b); // drop the old cue, arm the new end time
+  const cd = $('#big-countdown');
+  if (cd) cd.textContent = b.secs < 60 ? String(b.secs) : fmtClock(b.secs);
 }
 
 function onPhaseStart(b) {

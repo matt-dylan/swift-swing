@@ -2,7 +2,7 @@
  * string renderer (renderPair), which stays the source of truth for one-off
  * figures and the offline PNG tools.
  *
- * Checks, across all 28 exercises x both views x many time samples:
+ * Checks, across all 29 exercises x both views x many time samples:
  *   1. rig tree == string-renderer tree, element-for-element, attribute-for-
  *      attribute (order-insensitive), mirroring on and off.
  *   2. node reuse: the same element objects survive across frames (no churn).

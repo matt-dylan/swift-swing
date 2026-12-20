@@ -104,6 +104,24 @@ console.log('sides untouched:', verdict(sidesBefore === sidesAfter));
 const stale = vm.runInContext('W.blocks.slice(W.idx).filter(x => x.type === "work" && x.ex.id === ' + JSON.stringify(curId) + ').length', ctx);
 console.log('no stale occurrences left:', verdict(stale === 0));
 
+// swap restarts the exercise timer: the incoming move gets the full work period
+vm.runInContext('W.blocks[W.idx].endsAt = Date.now() + 2500; W.lastBeep = 2;', ctx); // 37.5s already gone
+const secsNow = vm.runInContext('W.blocks[W.idx].secs', ctx);
+const tBefore = Date.now();
+K.swap();
+const tAfter = JSON.parse(vm.runInContext('JSON.stringify({left: W.blocks[W.idx].endsAt - Date.now(), secs: W.blocks[W.idx].secs, beep: W.lastBeep})', ctx));
+console.log('swap restarts timer:', Math.round(tAfter.left) + 'ms left of ' + (tAfter.secs * 1000) + 'ms',
+  verdict(Math.abs(tAfter.left - secsNow * 1000) < 400 && tAfter.secs === secsNow && tAfter.beep === 0));
+
+// ...and also while paused (the restart is stored as the frozen remainder)
+vm.runInContext('W.blocks[W.idx].endsAt = Date.now() + 1500; pauseToggle()', ctx);
+const pausedBefore = vm.runInContext('W.paused', ctx);
+K.swap();
+const restarted = JSON.parse(vm.runInContext('JSON.stringify({paused: W.paused, frozen: W.frozenRemain, secs: W.blocks[W.idx].secs})', ctx));
+console.log('swap while paused restarts timer:', restarted.frozen + 'ms frozen of ' + (restarted.secs * 1000) + 'ms',
+  verdict(pausedBefore === true && restarted.paused === true && restarted.frozen === restarted.secs * 1000));
+vm.runInContext('pauseToggle()', ctx); // resume for the rest of the suite
+
 // swap button disabled outside work blocks
 vm.runInContext('onPhaseStart(W.blocks.find(x => x.type === "rest"))', ctx);
 console.log('swap disabled during rest:', verdict(els.get('#btn-swap').disabled === true));
