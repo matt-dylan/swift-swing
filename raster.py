@@ -21,9 +21,10 @@ def parse_matrix(t):
             sx, sy = (a + [1,1])[:2]; m = mul(m, [sx,0,0,sy,0,0])
         elif name == 'rotate':
             r = math.radians(a[0]); c, s = math.cos(r), math.sin(r)
-            m = mul(m, [c,s,-s,c,0,0])
             if len(a) >= 3:
                 m = mul(m, [1,0,0,1,a[1],a[2]]); m = mul(m, [c,s,-s,c,0,0]); m = mul(m, [1,0,0,1,-a[1],-a[2]])
+            else:
+                m = mul(m, [c,s,-s,c,0,0])
         elif name == 'matrix' and len(a) == 6:
             m = mul(m, a)
     return m
@@ -199,7 +200,14 @@ class Raster:
             self.stack.append(self.m)
             self.m = mul(self.m, parse_matrix(a.get('transform')))
         elif tag != 'svg':
-            getattr(self, 'draw_' + tag.replace('-', '_'), self.skip)(el)
+            tr = a.get('transform')
+            if tr:  # element-level transform (the bell rotates toward the hand)
+                self.stack.append(self.m)
+                self.m = mul(self.m, parse_matrix(tr))
+                getattr(self, 'draw_' + tag.replace('-', '_'), self.skip)(el)
+                self.m = self.stack.pop()
+            else:
+                getattr(self, 'draw_' + tag.replace('-', '_'), self.skip)(el)
         for c in el:
             self.walk(c)
         if tag == 'g':

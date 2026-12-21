@@ -180,19 +180,43 @@ function armEls(flat, op) {
   }
   return out;
 }
-function kbEls(x, y) {
+function kbAng(f) {
+  // Rotate the bell so its handle faces the gripping hand(s). The icon's handle
+  // sits on top, so when the hand is below the bell (overhead lockout, floor
+  // press) the bell turns upside-down and the hand stays on the handle; at the
+  // top of a swing the handle turns toward the hands instead of the sky.
+  if (!f.kb) return 0;
+  let ox = 0, oy = 0, n = 0;
+  for (const a of [f.armsF, f.armsB]) {
+    const p = asLimbs(a)[0] || [];
+    if (p.length < 6) continue;
+    const dx = p[4] - f.kb[0], dy = p[5] - f.kb[1];
+    if (Math.hypot(dx, dy) <= 26) { ox += dx; oy += dy; n++; }
+  }
+  if (!n) return 0;
+  ox /= n; oy /= n;
+  if (Math.hypot(ox, oy) < 4) return 0;
+  let deg = Math.atan2(oy, ox) * 180 / Math.PI + 90;
+  if (deg > 180) deg -= 360;
+  if (deg < -180) deg += 360;
+  return r1(deg);
+}
+function kbEls(x, y, ang) {
+  const tf = 'rotate(' + (ang || 0) + ' ' + r1(x) + ' ' + r1(y) + ')';
   // handle arch (stroked) -> bell body (filled, flat base) -> highlight
   const handle = { tag: 'path', attrs: {
+    transform: tf,
     d: 'M' + fmtPt([x - 6.2, y - 8]) + 'C' + fmtPt([x - 8.4, y - 21]) + ' ' + fmtPt([x + 8.4, y - 21]) + ' ' + fmtPt([x + 6.2, y - 8]),
     fill: 'none', stroke: AMBER, 'stroke-width': 4.4, 'stroke-linecap': 'round' } };
   const body = { tag: 'path', attrs: {
+    transform: tf,
     d: 'M' + fmtPt([x - 10.2, y + 4.2]) + 'C' + fmtPt([x - 11.4, y - 4]) + ' ' + fmtPt([x - 6.4, y - 11]) + ' ' + fmtPt([x, y - 11]) +
        'C' + fmtPt([x + 6.4, y - 11]) + ' ' + fmtPt([x + 11.4, y - 4]) + ' ' + fmtPt([x + 10.2, y + 4.2]) +
        'C' + fmtPt([x + 9.8, y + 8.2]) + ' ' + fmtPt([x + 8.2, y + 10.2]) + ' ' + fmtPt([x + 6, y + 10.2]) +
        'L' + fmtPt([x - 6, y + 10.2]) +
        'C' + fmtPt([x - 8.2, y + 10.2]) + ' ' + fmtPt([x - 9.8, y + 8.2]) + ' ' + fmtPt([x - 10.2, y + 4.2]) + 'Z',
     fill: AMBER } };
-  const shine = { tag: 'circle', attrs: { cx: r1(x - 4.2), cy: r1(y - 3.2), r: 2.9, fill: '#fde68a', opacity: '.55' } };
+  const shine = { tag: 'circle', attrs: { transform: tf, cx: r1(x - 4.2), cy: r1(y - 3.2), r: 2.9, fill: '#fde68a', opacity: '.55' } };
   return [handle, body, shine];
 }
 
@@ -227,10 +251,10 @@ function bodyEls(f, ex, front, now, repPhase, ghosts) {
   if (!front) for (const ar of ((ex && ex.arrows) || [])) arrowEls(ar, now, repPhase).forEach((e) => out.push(e));
 
   // ---- figure: far side -> torso -> head -> near side -> bell -> hands ----
-  const k = f.kb, kbBack = !!(ex && ex.kbBack);
+  const k = f.kb, kbBack = !!(ex && ex.kbBack), kAng = kbAng(f);
   legEls(asLimbs(f.legsB)[0] || [], '.42').forEach((e) => out.push(e));
   armEls(asLimbs(f.armsB)[0] || [], '.42').forEach((e) => out.push(e));
-  if (k && kbBack) kbEls(k[0], k[1]).forEach((e) => out.push(e));
+  if (k && kbBack) kbEls(k[0], k[1], kAng).forEach((e) => out.push(e));
 
   push('path', { d: torsoD(f), fill: TONE });
   push('path', { d: capsule(neck, RAD.neck[0], f.head, RAD.neck[1]), fill: INK });
@@ -244,7 +268,7 @@ function bodyEls(f, ex, front, now, repPhase, ghosts) {
 
   legEls(asLimbs(f.legsF)[0] || [], null).forEach((e) => out.push(e));
   armEls(asLimbs(f.armsF)[0] || [], null).forEach((e) => out.push(e));
-  if (k && !kbBack) kbEls(k[0], k[1]).forEach((e) => out.push(e));
+  if (k && !kbBack) kbEls(k[0], k[1], kAng).forEach((e) => out.push(e));
 
   // hands sit ON the handle, so they draw over the bell
   const wF = toPts(asLimbs(f.armsF)[0] || []), wB = toPts(asLimbs(f.armsB)[0] || []);
@@ -265,7 +289,7 @@ function elStr(e) {
   return s + '/>';
 }
 // Kept for callers that still build a bell on its own (offline tools).
-function kbSvg(x, y) { return kbEls(x, y).map(elStr).join(''); }
+function kbSvg(x, y) { return kbEls(x, y, 0).map(elStr).join(''); }
 function renderPose(frame, ex, front, mirror, now, repPhase, ghosts) {
   const body = bodyEls(frame, ex, front, now, repPhase, ghosts).map(elStr).join('');
   // LEFT-side reps mirror the side view (base side pose shows the right side)
