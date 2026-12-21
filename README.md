@@ -67,14 +67,20 @@ GitHub Actions runs all of these on every push to `main` and every pull request 
 ## Project layout
 
 ```
-index.html              app shell + screens (setup / workout / history / settings)
+index.html              app shell + screens (setup / workout / history / settings / safety & legal) + first-run notice
 styles.css              dark gym theme
+legal.css               shared styling for the standalone legal pages
 manifest.webmanifest    PWA manifest
 sw.js                   offline-first service worker
 js/data.js              exercise database: names, groups, levels, cues, vector poses
 js/app.js               pose renderer (SVG), Web Audio bell engine, workout state machine, UI
 icons/                  generated app icons (tools/make_icons.py)
-docs/                   preview screenshots
+privacy.html            privacy policy (public URL for store listings)
+terms.html              terms of use + safety notice
+support.html            support / FAQ page
+docs/                   preview screenshots, store screenshots (docs/store/), selling + store-listing notes
+native/                 Capacitor wrapper skeleton for App Store / Play builds (see native/README.md)
+tools/                  pose rig + emit, icon + store-screenshot generators
 ```
 
 ## How a workout is built
@@ -94,6 +100,27 @@ Poses are **generated, not hand-drawn**. Each keyframe is authored once as a 3D 
 3. Run the checks: `node verify-anim.mjs` and `(cd tools && python3 check.py)`. CI runs both on every push, plus the app-behavior suites.
 
 For reference, the emitted frame fields in `js/data.js`: `head [x,y]` · `spine [[neck],[hip]]` · `armsF/armsB` and `legsF/legsB` as flat joint coordinates `[x1,y1,x2,y2,x3,y3,x4,y4]` (shoulder–elbow–wrist / hip–knee–ankle–toe) · `kb [x,y]` bell center · `bw`/`bd` the projected shoulder-line and chest-depth vectors the renderer needs for the torso silhouette · `fc` the facing vector (nose direction) · `kn` the bell's depth relative to the shoulders — in an `0 -20 220 200` viewBox with the ground at y=170 (the extra 20 units of headroom are for overhead lockouts). `poses` and `posesFront` always carry the same number of keyframes so both angles animate in sync. Set `unilateral: true` for single-arm/leg moves to get automatic L/R pairing; `SINGLE_VIEW` drops the second view for a move the 3⁄4 angle adds nothing to (side plank); `KB_BACK` draws the bell behind the body (halo).
+
+## Safety, privacy & selling
+
+- **First-run safety notice.** Tapping Start / Resume / Repeat for the first time shows a short
+  "Before you swing" acknowledgement (not medical advice · check with a doctor · learn the moves
+  first · you train at your own risk). It is remembered on the device (`settings.ackAt`).
+- **In-app legal screen** — Settings → *Safety notice, terms & privacy*: safety notice, plain-language
+  terms, privacy policy, credits.
+- **Privacy by construction** — no account, no analytics, no ads, no third-party SDK; settings and
+  history live in `localStorage` and the voice uses the device's own speech synthesis. The store
+  privacy answer is simply "Data Not Collected".
+- **Store pack** — `docs/STORE-LISTING.md` (name, subtitle, keywords, description, review notes),
+  `docs/store/*.png` (1290×2796 screenshots, regenerate with `python3 tools/make_store_shots.py`),
+  `native/` (Capacitor wrapper for iOS/Android + the native-hook checklist).
+- `docs/SELLING.md` is the running checklist of what is done and what still needs a human decision
+  (business model, support email, repo visibility, accounts).
+
+## Licence
+
+Proprietary — see [`LICENSE`](LICENSE). The source is public for viewing/evaluation; no reuse,
+redeployment or resale without written permission.
 
 ## Known limitations
 

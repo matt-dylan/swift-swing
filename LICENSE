@@ -1,0 +1,35 @@
+Copyright (c) 2026 Dylan Whitlock. All rights reserved.
+
+Swift Swing — proprietary software and content
+
+This repository and everything in it — the source code, the exercise figures and
+animations (including the 3D rig and pose data), the interface, the icons, the
+wording and the documentation — is the proprietary work of the copyright holder.
+It is made publicly viewable for evaluation and portfolio purposes only.
+
+You may NOT, without prior written permission from the copyright holder:
+
+  1. copy, reproduce, mirror or redistribute this project or any substantial part
+     of it (including deploying it, or a modified version of it, as an app, PWA,
+     website, template or product);
+  2. sell, sublicense, rent, lease or otherwise commercially exploit it or any
+     part of it;
+  3. create derivative works from it (including reusing the exercise figures,
+     animation data, coaching cues or visual design in another product);
+  4. remove or alter this notice or any copyright notice in the project.
+
+Viewing this repository, and running it locally for your own personal
+evaluation, is permitted. Any other use requires a written licence.
+
+The software is provided "AS IS", without warranty of any kind, express or
+implied, including but not limited to the warranties of merchantability,
+fitness for a particular purpose and non-infringement. In no event shall the
+copyright holder be liable for any claim, damages or other liability arising
+from, out of or in connection with the software or its use.
+
+No third-party libraries, fonts, audio files or artwork are bundled with the
+shipped app. System emoji are rendered by the user's device and are not part of
+this project.
+
+For licensing or commercial enquiries, use the support link on the app's store
+listing.

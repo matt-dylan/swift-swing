@@ -942,7 +942,7 @@ function maybeOfferResume() {
     `You were on exercise ${Math.min(done + 1, total)} of ${total}, about ${mins} min left. ` +
     `Resume picks up paused so you can get set first.`;
   card.style.display = '';
-  $('#btn-resume').onclick = () => { resumeWorkout(s); card.style.display = 'none'; };
+  $('#btn-resume').onclick = () => ensureAck(() => { resumeWorkout(s); card.style.display = 'none'; });
   $('#btn-discard').onclick = () => { clearWorkoutSave(); card.style.display = 'none'; };
 }
 
@@ -1378,6 +1378,45 @@ function showScreen(id) {
   qsa('.screen').forEach((s) => s.classList.remove('active'));
   $('#' + id).classList.add('active');
 }
+
+// ---------------- safety acknowledgement & legal screen ----------------
+const APP_VERSION = '1.0.0';
+let ackPending = null;                 // the action waiting on the first-run acknowledgement
+let legalReturn = 'screen-setup';      // where the legal screen's back button goes
+
+function openLegal(from) {
+  legalReturn = from || 'screen-setup';
+  const bd = $('#ack-backdrop'); if (bd) bd.hidden = true;   // the modal steps aside while reading
+  showScreen('screen-legal');
+  const back = $('#legal-back'); if (back && back.focus) back.focus();
+}
+function closeLegal() {
+  showScreen(legalReturn);
+  if (ackPending) { const bd = $('#ack-backdrop'); if (bd) bd.hidden = false; } // come back to the acknowledgement
+}
+// Every way into a workout goes through here: until the safety notice has been
+// acknowledged (settings.ackAt), show it first and run the action once "I
+// understand" is tapped.  A recorded acknowledgement is remembered on the device.
+function ensureAck(action) {
+  if (settings.ackAt) { action(); return; }
+  ackPending = action;
+  const bd = $('#ack-backdrop'); if (bd) bd.hidden = false;
+  const ok = $('#ack-ok'); if (ok && ok.focus) ok.focus();
+}
+function acknowledgeSafety() {
+  settings.ackAt = Date.now(); saveSettings();
+  const bd = $('#ack-backdrop'); if (bd) bd.hidden = true;
+  const fn = ackPending; ackPending = null;
+  if (fn) fn();
+}
+function dismissAck() { ackPending = null; const bd = $('#ack-backdrop'); if (bd) bd.hidden = true; }
+document.addEventListener('keydown', (ev) => {
+  if (ev.key !== 'Escape') return;
+  const bd = $('#ack-backdrop');
+  if (bd && !bd.hidden) { dismissAck(); return; }
+  const legal = $('#screen-legal');
+  if (legal && legal.classList.contains('active')) closeLegal();
+});
 qsa('#tabbar button').forEach((btn) => btn.addEventListener('click', () => {
   if (W && btn.dataset.tab !== 'setup') return; // don't leave mid-workout by accident
   qsa('#tabbar button').forEach((b) => b.classList.remove('active'));
@@ -1491,10 +1530,18 @@ function buildSetup() {
   wBtn.addEventListener('click', () => { wInp.style.display = wInp.style.display === 'none' ? '' : 'none'; if (wInp.style.display !== 'none') wInp.focus(); });
   wc.appendChild(wBtn); wc.appendChild(wInp);
 
-  $('#btn-start').addEventListener('click', () => startWorkout());
-  $('#btn-repeat').addEventListener('click', () => repeatLast());
-  $('#btn-finish-repeat').addEventListener('click', () => { if (!W) startWorkout(); }); // settings are already the ones just used
+  $('#btn-start').addEventListener('click', () => ensureAck(startWorkout));
+  $('#btn-repeat').addEventListener('click', () => ensureAck(repeatLast));
+  $('#btn-finish-repeat').addEventListener('click', () => ensureAck(() => { if (!W) startWorkout(); })); // settings are already the ones just used
   $('#btn-finish-done').addEventListener('click', () => showScreen('screen-setup'));
+  // safety acknowledgement + legal screen
+  const ackOk = $('#ack-ok'); if (ackOk) ackOk.addEventListener('click', acknowledgeSafety);
+  const ackLegal = $('#ack-legal'); if (ackLegal) ackLegal.addEventListener('click', () => openLegal('screen-setup'));
+  const legalBtn = $('#btn-legal'); if (legalBtn) legalBtn.addEventListener('click', () => openLegal('screen-settings'));
+  const setupLegal = $('#setup-legal'); if (setupLegal) setupLegal.addEventListener('click', () => openLegal('screen-setup'));
+  const legalBack = $('#legal-back'); if (legalBack) legalBack.addEventListener('click', closeLegal);
+  const av = $('#app-version'); if (av) av.textContent = APP_VERSION;
+  const avl = $('#app-version-legal'); if (avl) avl.textContent = APP_VERSION;
   const fsb = $('#btn-finish-share');
   if (fsb) fsb.addEventListener('click', shareCard);
   $('#btn-pause').addEventListener('click', pauseToggle);
@@ -1742,6 +1789,7 @@ document.addEventListener('DOMContentLoaded', () => {
     redo: () => redoPrevious(),
     swap: () => swapCurrent(),
     saved: () => loadWorkoutSave(),
+    ack: () => acknowledgeSafety(),
     log: []
   };
 });

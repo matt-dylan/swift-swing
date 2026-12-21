@@ -1,0 +1,26 @@
+{
+  "name": "swift-swing-native",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Capacitor wrapper for Swift Swing (App Store / Play Store build). The web app itself lives in the repo root — this folder only packages it.",
+  "scripts": {
+    "sync-web": "sh sync-web.sh",
+    "add:ios": "npx cap add ios",
+    "add:android": "npx cap add android",
+    "sync": "sh sync-web.sh && npx cap sync",
+    "open:ios": "npx cap open ios",
+    "open:android": "npx cap open android"
+  },
+  "dependencies": {
+    "@capacitor/android": "^7.0.0",
+    "@capacitor/app": "^7.0.0",
+    "@capacitor/core": "^7.0.0",
+    "@capacitor/haptics": "^7.0.0",
+    "@capacitor/ios": "^7.0.0",
+    "@capacitor/local-notifications": "^7.0.0",
+    "@capacitor/status-bar": "^7.0.0"
+  },
+  "devDependencies": {
+    "@capacitor/cli": "^7.0.0"
+  }
+}

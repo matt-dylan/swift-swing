@@ -126,6 +126,22 @@ vm.runInContext('pauseToggle()', ctx); // resume for the rest of the suite
 vm.runInContext('onPhaseStart(W.blocks.find(x => x.type === "rest"))', ctx);
 console.log('swap disabled during rest:', verdict(els.get('#btn-swap').disabled === true));
 
+// ---- safety acknowledgement gate ----
+// A fresh install must see the safety notice before a workout can start; the
+// acknowledgement is remembered in settings (persisted to localStorage).
+vm.runInContext('delete settings.ackAt; saveSettings(); window.__spyRan = 0; ensureAck(function(){ window.__spyRan++; });', ctx);
+const gated = JSON.parse(vm.runInContext('JSON.stringify({ran: window.__spyRan, pending: !!ackPending, saved: !!JSON.parse(localStorage.getItem("kb.settings.v1")).ackAt})', ctx));
+console.log('first run: start is gated until acknowledged:', verdict(gated.ran === 0 && gated.pending === true && gated.saved === false));
+vm.runInContext('acknowledgeSafety()', ctx);
+const afterAck = JSON.parse(vm.runInContext('JSON.stringify({ran: window.__spyRan, pending: ackPending, ackAt: settings.ackAt || 0, saved: !!JSON.parse(localStorage.getItem("kb.settings.v1")).ackAt})', ctx));
+console.log('after "I understand": pending action runs once and the ack is saved:', verdict(afterAck.ran === 1 && afterAck.pending === null && afterAck.ackAt > 0 && afterAck.saved === true));
+vm.runInContext('window.__spyRan = 0; ensureAck(function(){ window.__spyRan++; });', ctx);
+console.log('later starts skip the gate:', verdict(vm.runInContext('window.__spyRan', ctx) === 1));
+console.log('legal screen: open/close returns to the caller screen:', (() => {
+  const r = vm.runInContext('(function(){ openLegal("screen-settings"); var inLegal = document.getElementById("screen-legal").classList && true; closeLegal(); return legalReturn === "screen-settings"; })()', ctx);
+  return verdict(r === true);
+})());
+
 // ---- VOICE checks (mock has no speechSynthesis — must no-op, not crash) ----
 vm.runInContext('settings.voice = true; speak("Up next: curl")', ctx);
 vm.runInContext('stopSpeech()', ctx);

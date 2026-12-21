@@ -43,3 +43,9 @@ node_modules/
 .rustup/
 js/data.backup-*.js
 tools/sheets/
+
+# Capacitor wrapper: generated output (sync-web.sh / cap add)
+native/www/
+native/ios/
+native/android/
+native/node_modules/

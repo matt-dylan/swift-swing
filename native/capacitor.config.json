@@ -1,0 +1,23 @@
+{
+  "appId": "app.swiftswing.kettlebell",
+  "appName": "Swift Swing",
+  "webDir": "www",
+  "backgroundColor": "#14110c",
+  "ios": {
+    "contentInset": "never",
+    "allowsLinkPreview": false,
+    "backgroundColor": "#14110c"
+  },
+  "android": {
+    "backgroundColor": "#14110c"
+  },
+  "server": {
+    "androidScheme": "https"
+  },
+  "plugins": {
+    "LocalNotifications": {
+      "smallIcon": "ic_stat_icon",
+      "iconColor": "#fbbf24"
+    }
+  }
+}

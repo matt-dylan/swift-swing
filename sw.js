@@ -5,7 +5,7 @@
  * is written through to it. Bumping CACHE on any app-code deploy purges
  * the old cache on activate.
  */
-const CACHE = 'kb-cache-v33';
+const CACHE = 'kb-cache-v34';
 const SHELL = [
   './',
   './index.html',
@@ -13,6 +13,10 @@ const SHELL = [
   './js/data.js',
   './js/app.js',
   './manifest.webmanifest',
+  './privacy.html',
+  './terms.html',
+  './support.html',
+  './legal.css',
   './icons/icon-192.png',
   './icons/icon-512.png',
   './icons/apple-touch-icon.png',
