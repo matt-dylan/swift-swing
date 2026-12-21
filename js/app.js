@@ -251,7 +251,7 @@ function bodyEls(f, ex, front, now, repPhase, ghosts) {
   if (!front) for (const ar of ((ex && ex.arrows) || [])) arrowEls(ar, now, repPhase).forEach((e) => out.push(e));
 
   // ---- figure: far side -> torso -> head -> near side -> bell -> hands ----
-  const k = f.kb, kbBack = !!(ex && ex.kbBack), kAng = kbAng(f);
+  const k = f.kb, kbBack = !!(ex && ex.kbBack), kAng = (f.ka != null ? f.ka : kbAng(f));
   legEls(asLimbs(f.legsB)[0] || [], '.42').forEach((e) => out.push(e));
   armEls(asLimbs(f.armsB)[0] || [], '.42').forEach((e) => out.push(e));
   if (k && kbBack) kbEls(k[0], k[1], kAng).forEach((e) => out.push(e));
@@ -427,6 +427,13 @@ function lerpPose(A, B, u) {
     armsF: limbL(A.armsF, B.armsF), armsB: limbL(A.armsB, B.armsB),
     legsF: limbL(A.legsF, B.legsF), legsB: limbL(A.legsB, B.legsB),
     kb: (A.kb && B.kb) ? L(A.kb, B.kb) : null,
+    // bell orientation: interpolate the authored angle the short way round
+    ka: (A.ka != null && B.ka != null) ? (() => {
+      let d = B.ka - A.ka;
+      while (d > 180) d -= 360;
+      while (d < -180) d += 360;
+      return A.ka + d * u;
+    })() : (B.ka != null ? B.ka : A.ka),
     bw: Lv(A.bw, B.bw), bd: Lv(A.bd, B.bd), fc: Lv(A.fc, B.fc),
     kn: ((A.kn || 0) + ((B.kn || 0) - (A.kn || 0)) * u)
   };

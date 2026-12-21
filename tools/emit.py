@@ -25,6 +25,8 @@ def frame_lines(fr):
     tail = '        kb: [%s]' % nums(fr['kb']) if 'kb' in fr else '        '
     if 'kn' in fr:
         tail += ('%s kn: %s' % (', ' if 'kb' in fr else '', n(fr['kn'])))
+    if 'ka' in fr:
+        tail += ', ka: %s' % n(fr['ka'])
     if 'bw' in fr:
         tail += ', bw: [%s], bd: [%s], fc: [%s]' % (nums(fr['bw']), nums(fr['bd']), nums(fr['fc']))
     return [

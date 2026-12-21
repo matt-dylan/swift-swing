@@ -287,6 +287,15 @@ def frames_of(spec):
     J['arms'] = arms
     J['bell'] = bell
     J['sho_L'], J['sho_R'] = sho_L, sho_R
+    # Bell orientation: 3D offset from the bell centre to the gripping hand(s),
+    # averaged.  The renderer turns the bell so its handle points at this hand
+    # (projected per view); authoring it in 3D keeps the rotation steady through
+    # the press instead of snapping when the 2D offset passes through zero.
+    if bell is not None:
+        gs = [arms[side][-1] for side in ('F', 'B') if side in grips]
+        if gs:
+            J['grip3d'] = tuple(sum(g[i] for g in gs) / len(gs) - bell[i]
+                                for i in range(3))
     return J
 
 
@@ -328,6 +337,16 @@ def emit(J, anchor_side=104.0, anchor_front=110.0, yaw=YAW_FRONT):
         if J['bell'] is not None:
             f['kb'] = [round(v, 1) for v in proj(J['bell'])]
             f['kn'] = round(near(J['bell']) - near(J['sho']), 1)
+            g = J.get('grip3d')
+            if g is not None:
+                sx, sy = proj_vec(g, view, yaw)
+                if math.hypot(sx, sy) > 1e-3:
+                    ang = math.degrees(math.atan2(sy, sx)) + 90.0
+                    while ang > 180.0:
+                        ang -= 360.0
+                    while ang <= -180.0:
+                        ang += 360.0
+                    f['ka'] = round(ang, 1)
         return f
     return {'side': one('side'), 'front': one('front')}
 

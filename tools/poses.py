@@ -120,6 +120,31 @@ def hold(deg, out=0.0, two=False, wh=6.5):
     return {'F': (th, ph)}, woff, {'F': (g[0], g[1], 0.0)}
 
 
+def roll(hand, psi, z=0.0, two=True, wh=7.5):
+    """Place the bell relative to a hand target so the grip stays on the handle
+    and the bell rolls smoothly around the hand as the arm moves.
+
+    hand = (x, y) wrist target in the sagittal plane; psi = angle (deg) of the
+    hand -> bell direction: -90 = bell below the hand (rack: bell upright, on
+    the forearm), 0 = in front of the hand, +90 = above the hand (lockout: bell
+    upside-down resting on the hand).  Returns (bell, grips)."""
+    d = dirv(psi + 90.0, 0.0)
+    bx, by = hand[0] + d[0] * GRIP, hand[1] + d[1] * GRIP
+    gx, gy = -d[0] * GRIP, -d[1] * GRIP
+    if two:
+        grips = {'F': (gx, gy, wh), 'B': (gx, gy, -wh)}
+    else:
+        grips = {'F': (gx, gy, 0.0)}
+    return (bx, by, z), grips
+
+
+def racked(px, py, lean, two=True, z=0.0, wh=7.5):
+    """Bell racked at the chest for a torso at (px, py, lean): hand in front of
+    the shoulder, bell hanging below it (psi = -90, upright)."""
+    sho = sho_of(px, py, lean)
+    return roll((sho[0] + 15.0, sho[1] - 1.0), -90.0, z, two, wh)
+
+
 def free_swing(deg, bend=18.0):
     """A free arm swinging in the sagittal plane (counterbalance)."""
     ph = 0.0 if deg >= 0 else 180.0
@@ -387,69 +412,65 @@ def clean_press():
                         poles={'F': (-0.6, -0.7, -0.1), 'B': (-0.9, -0.3, 0.0)},
                         legpoles=KNEE_FWD))
     # rack: bell on the forearm at the chest, elbow tucked down, knees soft
-    sho = sho_of(0.0, 63.5, 4)
+    b, g = racked(0.0, 63.5, 4, two=False, z=15.8)
     out.append(spec((0.0, 63.5), lean=4, feet=stance(yaw=10, width=9.5, fore=2),
-                    bell=(sho[0] + 16.0, sho[1] - 14.0, 14.0),
-                    grips={'F': (0.0, 12.0, 0.0)}, free={'B': ('hang', 0)},
+                    bell=b, grips=g, free={'B': ('hang', 0)},
                     poles={'F': (-0.35, -0.93, 0.0)}, legpoles=KNEE_FWD))
-    # press: elbow under the bell, bell drives straight up
-    sho = sho_of(0.0, 66.2, 0)
+    # press: hand at the chin, bell rolling up in front of the face
+    b, g = roll((7.0, 116.0), 30, 15.8, two=False)
     out.append(spec((0.0, 66.2), lean=0, feet=stance(yaw=10, width=9.5, fore=2),
-                    bell=(sho[0] + 15.0, sho[1] + 16.0, 15.0),
-                    grips={'F': (0.0, -12.0, 0.0)}, free={'B': ('hang', 0)},
+                    bell=b, grips=g, free={'B': ('hang', 0)},
                     poles={'F': (0.45, -0.85, 0.05)}, legpoles=KNEE_FWD))
-    ang, woff, grips = hold(172, 1.0)
+    # lockout: arm straight up, bell resting above the hand
+    b, g = roll((2.0, 143.0), 90, 15.8, two=False)
     out.append(spec((0.0, 66.6), lean=-1, feet=stance(yaw=10, width=9.0, fore=2),
-                    armang=ang, woff=woff, grips=grips, free={'B': ('hang', 0)},
+                    bell=b, grips=g, free={'B': ('hang', 0)},
                     poles={'F': (-0.3, 0.9, -0.2)}, legpoles=KNEE_FWD))
     return out
 
 
 def thruster():
     """Squat to press: ONE squat then ONE press per rep.  The list runs
-    bottom -> stand -> drive -> high -> lockout, so the engine's ping-pong
-    plays: squat up, press up, press down, squat down.  (Listing the squat
-    both down and up made the return leg squat a second time.)  The press
-    phase reuses the three keyframes of `press` and seg == 470ms, matching
+    bottom -> half-squat -> stand -> drive -> high -> lockout, so the engine's
+    ping-pong plays: squat up, press up, press down, squat down.  The press
+    phase is the same roll-around-the-grip motion as `press` (bell rolls from
+    below the hand, through the front, to above it) with seg == 470ms, matching
     the Kettlebell Press speed."""
     out = []
     # squat bottom: bell racked at the chest, hips below parallel, torso leaning
-    sho = sho_of(0.0, 38.0, 22)
+    b, g = racked(0.0, 38.0, 22)
     out.append(spec((0.0, 38.0), lean=22, feet=stance(yaw=20, width=14, fore=2),
-                    bell=(sho[0] + 16.0, sho[1] - 16.0, 0.0),
-                    grips={'F': (0.0, 12.0, 8.5), 'B': (0.0, 12.0, -8.5)},
+                    bell=b, grips=g,
                     poles={'F': (-0.3, -0.9, -0.3), 'B': (-0.3, -0.9, 0.3)},
                     legpoles=KNEE_FWD))
     # half way up the squat (gives the squat two 470ms beats each way)
-    sho = sho_of(0.0, 55.0, 11)
+    b, g = racked(0.0, 55.0, 11)
     out.append(spec((0.0, 55.0), lean=11, feet=stance(yaw=20, width=14, fore=2),
-                    bell=(sho[0] + 16.0, sho[1] - 16.0, 0.0),
-                    grips={'F': (0.0, 12.0, 8.5), 'B': (0.0, 12.0, -8.5)},
+                    bell=b, grips=g,
                     poles={'F': (-0.3, -0.9, -0.3), 'B': (-0.3, -0.9, 0.3)},
                     legpoles=KNEE_FWD))
     # stand, bell racked at the chest (= press keyframe 0)
-    sho = sho_of(0.0, 66.2, 0)
+    b, g = roll((15.0, 101.5), -90, two=True)
     out.append(spec((0.0, 66.2), lean=0, feet=stance(yaw=20, width=14, fore=2),
-                    bell=(sho[0] + 15.0, sho[1] - 13.0, 0.0),
-                    grips={'F': (0.0, 12.0, 7.5), 'B': (0.0, 12.0, -7.5)},
+                    bell=b, grips=g,
                     poles={'F': (-0.35, -0.93, 0.15), 'B': (-0.35, -0.93, -0.15)},
                     legpoles=KNEE_FWD))
-    # drive: bell clears the face (press keyframe 1)
+    # drive: bell rolls forward in front of the chest (press keyframe 1)
+    b, g = roll((11.0, 108.0), -50, two=True)
     out.append(spec((0.0, 66.4), lean=0, feet=stance(yaw=20, width=14, fore=2),
-                    bell=(sho[0] + 15.0, sho[1] + 6.0, 0.0),
-                    grips={'F': (0.0, -8.0, 7.5), 'B': (0.0, -8.0, -7.5)},
+                    bell=b, grips=g,
                     poles={'F': (0.45, -0.85, 0.2), 'B': (0.45, -0.85, -0.2)},
                     legpoles=KNEE_FWD))
-    # high (press keyframe 2)
+    # high: bell rolling up in front of the face (press keyframe 2)
+    b, g = roll((7.0, 116.0), 30, two=True)
     out.append(spec((0.0, 66.5), lean=0, feet=stance(yaw=20, width=14, fore=2),
-                    bell=(sho[0] + 12.0, sho[1] + 28.0, 0.0),
-                    grips={'F': (0.0, -12.0, 7.5), 'B': (0.0, -12.0, -7.5)},
+                    bell=b, grips=g,
                     poles={'F': (0.3, -0.9, 0.25), 'B': (0.3, -0.9, -0.25)},
                     legpoles=KNEE_FWD))
-    # lockout: arms straight overhead, bell centred over the head (press K3)
-    ang, woff, grips = hold(177, 1.0, two=True, wh=7.5)
+    # lockout: arm straight up, bell resting above the hand (press keyframe 3)
+    b, g = roll((2.0, 143.0), 90, two=True)
     out.append(spec((0.0, 66.6), lean=-1, feet=stance(yaw=20, width=13, fore=2),
-                    armang=ang, woff=woff, grips=grips,
+                    bell=b, grips=g,
                     poles={'F': (-0.25, 0.9, 0.25), 'B': (-0.25, 0.9, -0.25)},
                     legpoles=KNEE_FWD))
     return out
@@ -565,32 +586,35 @@ def curl():
 
 
 def press():
-    """Two-hand kettlebell press: both hands on the bell, from the rack at the
-    chest the bell drives straight up to a vertical lockout over the head.
+    """Two-hand kettlebell press: both hands on the handle, from the rack at the
+    chest the bell drives straight up to a vertical lockout over the head.  The
+    bell rolls around the grip as the arm extends (the hand->bell direction
+    turns from straight below, through the front, to straight above), so the
+    hands stay on the handle the whole way and the bell never flips in them.
     Bilateral: one-way list played out and back."""
     out = []
-    sho = sho_of(0.0, 66.2, 0)
-    # rack: bell at the chest, elbows tucked down and in
+    # rack: hand at the chest, bell hanging below it (upright, on the forearm)
+    b, g = roll((15.0, 101.5), -90, two=True)
     out.append(spec((0.0, 66.2), lean=0, feet=stance(yaw=8, width=9.5, fore=2),
-                    bell=(sho[0] + 15.0, sho[1] - 13.0, 0.0),
-                    grips={'F': (0.0, 12.0, 7.5), 'B': (0.0, 12.0, -7.5)},
+                    bell=b, grips=g,
                     poles={'F': (-0.35, -0.93, 0.15), 'B': (-0.35, -0.93, -0.15)},
                     legpoles=KNEE_FWD))
-    # drive: bell clears the face, elbows out and under it
+    # drive: hand lifts, bell rolls forward in front of the chest
+    b, g = roll((11.0, 108.0), -50, two=True)
     out.append(spec((0.0, 66.4), lean=0, feet=stance(yaw=8, width=9.5, fore=2),
-                    bell=(sho[0] + 15.0, sho[1] + 6.0, 0.0),
-                    grips={'F': (0.0, -8.0, 7.5), 'B': (0.0, -8.0, -7.5)},
+                    bell=b, grips=g,
                     poles={'F': (0.45, -0.85, 0.2), 'B': (0.45, -0.85, -0.2)},
                     legpoles=KNEE_FWD))
+    # high: hand at the chin, bell rolling up in front of the face
+    b, g = roll((7.0, 116.0), 30, two=True)
     out.append(spec((0.0, 66.5), lean=0, feet=stance(yaw=8, width=9.5, fore=2),
-                    bell=(sho[0] + 12.0, sho[1] + 28.0, 0.0),
-                    grips={'F': (0.0, -12.0, 7.5), 'B': (0.0, -12.0, -7.5)},
+                    bell=b, grips=g,
                     poles={'F': (0.3, -0.9, 0.25), 'B': (0.3, -0.9, -0.25)},
                     legpoles=KNEE_FWD))
-    # lockout: arms straight overhead, bell centred over the head
-    ang, woff, grips = hold(177, 1.0, two=True, wh=7.5)
+    # lockout: arm straight up, hand overhead, bell resting above the hand
+    b, g = roll((2.0, 143.0), 90, two=True)
     out.append(spec((0.0, 66.6), lean=-1, feet=stance(yaw=8, width=9.0, fore=2),
-                    armang=ang, woff=woff, grips=grips,
+                    bell=b, grips=g,
                     poles={'F': (-0.25, 0.9, 0.25), 'B': (-0.25, 0.9, -0.25)},
                     legpoles=KNEE_FWD))
     return out
@@ -599,26 +623,26 @@ def press():
 def push_press():
     """Single-arm push press: a quick knee dip, then the legs drive the bell
     overhead to the same lockout as the strict press; the free arm stays by the
-    side. Working arm = F."""
+    side.  The bell rolls around the grip as the arm extends. Working arm = F."""
     out = []
+    z = 15.8
     sho = sho_of(0.0, 66.0, 0)
+    b, g = roll((sho[0] + 15.0, sho[1] + 8.0), -90, z, two=False)
     out.append(spec((0.0, 66.0), lean=0, feet=stance(yaw=8, width=9.5, fore=2),
-                    bell=(sho[0] + 15.0, sho[1] - 4.0, 15.8), grips={'F': (0.0, 12.0, 0.0)},
-                    free={'B': ('hang', 0)}, poles={'F': (-0.3, -0.95, 0.0)},
-                    legpoles=KNEE_FWD))
+                    bell=b, grips=g, free={'B': ('hang', 0)},
+                    poles={'F': (-0.3, -0.95, 0.0)}, legpoles=KNEE_FWD))
     sho = sho_of(0.0, 57.0, 6)
+    b, g = roll((sho[0] + 15.0, sho[1] + 8.0), -90, z, two=False)
     out.append(spec((0.0, 57.0), lean=6, feet=stance(yaw=8, width=9.5, fore=2),
-                    bell=(sho[0] + 16.0, sho[1] - 3.0, 15.8), grips={'F': (0.0, 12.0, 0.0)},
-                    free={'B': ('hang', 0)}, poles={'F': (-0.3, -0.95, 0.0)},
-                    legpoles=KNEE_FWD))
-    sho = sho_of(0.0, 66.4, -2)
+                    bell=b, grips=g, free={'B': ('hang', 0)},
+                    poles={'F': (-0.3, -0.95, 0.0)}, legpoles=KNEE_FWD))
+    b, g = roll((7.0, 116.0), 30, z, two=False)
     out.append(spec((0.0, 66.4), lean=-2, feet=stance(yaw=8, width=9.0, fore=2),
-                    bell=(sho[0] + 15.0, sho[1] + 18.0, 15.8), grips={'F': (0.0, -12.0, 0.0)},
-                    free={'B': ('hang', 0)}, poles={'F': (0.45, -0.85, 0.0)},
-                    legpoles=KNEE_FWD))
-    ang, woff, grips = hold(174, 1.0)
+                    bell=b, grips=g, free={'B': ('hang', 0)},
+                    poles={'F': (0.45, -0.85, 0.0)}, legpoles=KNEE_FWD))
+    b, g = roll((2.0, 143.0), 90, z, two=False)
     out.append(spec((0.0, 66.4), lean=-2, feet=stance(yaw=8, width=9.0, fore=2),
-                    armang=ang, woff=woff, grips=grips, free={'B': ('hang', 0)},
+                    bell=b, grips=g, free={'B': ('hang', 0)},
                     poles={'F': (-0.25, 0.9, -0.2)}, legpoles=KNEE_FWD))
     return out
 
