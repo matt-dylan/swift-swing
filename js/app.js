@@ -278,7 +278,9 @@ function renderPose(frame, ex, front, mirror, now, repPhase, ghosts) {
 function renderPair(sideFrame, frontFrame, ex, mirror, now, repPhase, sideGhosts, frontGhosts) {
   if (!frontFrame) return renderPose(sideFrame, ex, false, mirror, now, repPhase, sideGhosts);
   const col = (svg, label) => `<div class="art-col">${svg}<span class="art-label">${label}</span></div>`;
-  return `<div class="art-pair">${col(renderPose(sideFrame, ex, false, mirror, now, repPhase, sideGhosts), 'side')}${col(renderPose(frontFrame, ex, true, false, now, null, frontGhosts), 'front')}</div>`;
+  // LEFT-side reps mirror BOTH views: the front view faces the viewer, so the
+  // working hand only switches sides when it mirrors too.
+  return `<div class="art-pair">${col(renderPose(sideFrame, ex, false, mirror, now, repPhase, sideGhosts), 'side')}${col(renderPose(frontFrame, ex, true, mirror, now, null, frontGhosts), 'front')}</div>`;
 }
 
 // ---------------- animated figure rig (reuse nodes, don't re-parse) ----------------
@@ -339,6 +341,7 @@ function buildPairRig(ex) {
     el: wrap,
     set(sf, ff2, mirror, now, repPhase, sg, fg) {
       side.setMirror(mirror); side.set(sf, now, repPhase, sg);
+      front.setMirror(mirror); // both views flip together for L reps
       if (ff2) front.set(ff2, now, null, fg);
     }
   };

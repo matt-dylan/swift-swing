@@ -181,6 +181,8 @@ def frames_of(spec):
       grips  {'F':(dx,dy,dz), 'B':...}  wrist offset from the bell centre
       free   {'F': wrist target | ('hang',phi) | ('dir',d1,d2), 'B': ...}
       poles  {'F':(x,y,z), 'B':...}   elbow-bulge direction (default back/down)
+      legpoles {'F':(x,y,z), 'B':...} knee-bulge direction (default chest-forward
+                                       + a slight outward bias)
       head   deg        extra head tilt along the torso
       look   deg        turn the head about the torso axis (face direction)
     """
@@ -230,13 +232,16 @@ def frames_of(spec):
     feet = spec.get('feet') or {}
     toes = spec.get('toes') or {}
     legs = {}
+    legpoles = spec.get('legpoles') or {}
     for side, hipj, sgn in (('F', hip_L, 1.0), ('B', hip_R, -1.0)):
         ank = feet.get(side)
         if ank is None:
             ank = (px + 2.0, A_ANKLE, sgn * 7.0)
         ank = _v3(ank)
-        knee, ank_end = ik2(hipj, ank, A_THIGH, A_SHANK,
-                            vnorm(vadd(vmul(Fr, 1.0), vmul(Lr, 0.10 * sgn))))
+        lp = legpoles.get(side)
+        kpole = (_v3(lp) if lp is not None
+                 else vnorm(vadd(vmul(Fr, 1.0), vmul(Lr, 0.10 * sgn))))
+        knee, ank_end = ik2(hipj, ank, A_THIGH, A_SHANK, kpole)
         if vlen(vsub(ank_end, ank)) > 1e-6:
             ank = ank_end          # unreachable: straighten toward it, never break bone
         toe = _v3(toes[side]) if side in toes else None
@@ -255,8 +260,8 @@ def frames_of(spec):
     arms = {}
     for side, sho in (('F', sho_L), ('B', sho_R)):
         sgn = 1.0 if side == 'F' else -1.0
-        if bell is not None and (side in grips or armang):
-            g = _v3(grips[side]) if side in grips else vmul(woff, -1.0)
+        if bell is not None and side in grips:
+            g = _v3(grips[side])
             target = vadd(bell, g)
             pole = _v3(poles[side]) if side in poles else vnorm(vadd(vmul(Fs, -0.75), (0, -0.55, 0)))
             mid, end = ik2(sho, target, A_UARM, A_FARM, pole)
@@ -264,8 +269,9 @@ def frames_of(spec):
             f = free[side]
             if f == 'hang' or (isinstance(f, tuple) and f and f[0] == 'hang'):
                 phi = (f[1] if isinstance(f, tuple) and len(f) > 1 else 0.0) * sgn
-                target = vadd(sho, vnorm(vadd(vmul(dirv(8, phi), (A_UARM + A_FARM) * 0.99),
-                                              (0, -0.001, 0))))
+                # full arm length, hanging straight down (the old vnorm() left
+                # the wrist 1 unit from the shoulder: the elbow folded back up)
+                target = vadd(sho, vmul(dirv(8, phi), (A_UARM + A_FARM) * 0.99))
                 pole = poles.get(side) or (-1.0, 0, 0)
                 mid, end = ik2(sho, target, A_UARM, A_FARM, pole)
             elif isinstance(f, tuple) and f and f[0] == 'dir':

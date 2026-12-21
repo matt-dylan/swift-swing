@@ -21,7 +21,7 @@ Every builder returns one rep, keyframe by keyframe:
 """
 import math
 from rig import (A_ANKLE, A_FOOT, A_THIGH, A_SHANK, A_UARM, A_FARM, A_TRUNK,
-                 A_HEAD, HEAD_R, GRIP, H, dirv, upv, vnorm, rot_about, cross)
+                 A_HEAD, HEAD_R, GRIP, H, SHO_HW, dirv, upv, vnorm, rot_about, cross)
 
 HIP = A_ANKLE + A_SHANK + A_THIGH          # 66.8: hip height with straight legs
 STAND_Y = HIP - 0.4
@@ -84,6 +84,20 @@ def sho_of(px, py, lean, lat=0.0):
     return (px + u[0] * A_TRUNK, py + u[1] * A_TRUNK, u[2] * A_TRUNK)
 
 
+# Knee-bulge directions ('F' is the figure's LEFT leg, 'B' the right one).
+# The rig projects the pole perpendicular to hip->ankle, so +x bends the knee
+# forward, -x buckles it back under the hip, +z/-z spreads it out over the toes.
+KNEE_FWD = {'F': (0.85, 0.10, 0.20), 'B': (0.85, 0.10, -0.20)}   # normal squat
+KNEE_OUT = {'F': (0.72, 0.12, 0.68), 'B': (0.72, 0.12, -0.68)}   # wide / sumo
+KNEE_BACK = {'F': (-0.85, 0.15, 0.12), 'B': (-0.85, 0.15, -0.12)}  # hip hinge
+
+
+def side_arm(t=84.0):
+    """A free arm held straight out to the figure's right (B side), for balance.
+    Author space: -z is the figure's right, so 180+90 = 270 azimuth."""
+    return ('dir', (t, -90.0), (t, -90.0))
+
+
 def hold(deg, out=0.0, two=False, wh=6.5):
     """Straight-arm hold `deg` away from straight down (+ forward, - behind).
 
@@ -115,7 +129,7 @@ def free_swing(deg, bend=18.0):
 
 def spec(pelvis, lean=0.0, lat=0.0, roll=0.0, twist=0.0, feet=None, bell=None,
          grips=None, free=None, poles=None, head=0.0, toes=None, armang=None,
-         woff=None, look=0.0, headshift=None):
+         woff=None, look=0.0, headshift=None, legpoles=None):
     """Assemble one rig spec (all optional parts only when given)."""
     f, t = {}, {}
     if feet:
@@ -151,6 +165,8 @@ def spec(pelvis, lean=0.0, lat=0.0, roll=0.0, twist=0.0, feet=None, bell=None,
                      for k, v in free.items()}
     if poles:
         s['poles'] = {k: v3(v) for k, v in poles.items()}
+    if legpoles:
+        s['legpoles'] = {k: v3(v) for k, v in legpoles.items()}
     if head:
         s['head'] = head
     if headshift:
@@ -159,25 +175,29 @@ def spec(pelvis, lean=0.0, lat=0.0, roll=0.0, twist=0.0, feet=None, bell=None,
 
 
 # ================================================================ SWING FAMILY
+SWING_K = [  # pelvis_x, pelvis_y, lean, arm deg from straight-down (+ fwd), swing-out
+    (-15.0, 61.5, 64, -28, 0.00),   # hike: bell between the legs, hips back, knees soft
+    (-12.0, 62.2, 57, -16, 0.10),
+    (-8.0, 63.2, 44, -2, 0.32),
+    (-3.5, 64.4, 28, 16, 0.55),
+    (0.0, 65.6, 14, 38, 0.78),
+    (0.5, 66.2, 6, 58, 0.93),
+    (1.0, 66.6, 1, 80, 1.00),
+    (1.0, 66.7, -1, 90, 1.00),      # top: arms level, bell at shoulder height
+]
+
+
 def swing():
-    """Two-hand swing: hike the bell back between the legs, snap the hips and
-    float it to chest height on straight arms.  Hips hinge, knees only soften."""
+    """Two-hand swing: hinge with the hips back and knees only slightly bent so
+    the bell ends between the legs, then snap the hips and float it to shoulder
+    height on straight, level arms."""
     out = []
-    K = [  # pelvis_x, pelvis_y, lean, arm deg from straight-down (+ fwd), swing-out
-        (-16.0, 57.0, 62, -25, 0.00),
-        (-13.0, 58.6, 55, -14, 0.10),
-        (-8.5, 60.6, 42, -2, 0.30),
-        (-3.5, 63.0, 26, 15, 0.55),
-        (0.0, 65.0, 12, 30, 0.80),
-        (0.5, 66.2, 4, 44, 0.95),
-        (1.0, 66.6, 0, 54, 1.00),
-        (1.0, 66.7, -2, 60, 1.00),
-    ]
-    for px, py, lean, deg, o in K:
+    for px, py, lean, deg, o in SWING_K:
         ang, woff, grips = hold(deg, o, two=True)
         out.append(spec((px, py), lean=lean, feet=stance(yaw=12, width=9.5, fore=2),
                         armang=ang, woff=woff, grips=grips,
-                        poles={'F': (-0.5, -0.8, 0.0), 'B': (-0.5, -0.8, 0.0)}))
+                        poles={'F': (-0.5, -0.8, 0.0), 'B': (-0.5, -0.8, 0.0)},
+                        legpoles=KNEE_BACK))
     return out
 
 
@@ -186,21 +206,22 @@ def sa_swing():
     arm swings back as a counterbalance.  Working arm = F."""
     out = []
     K = [  # pelvis_x, pelvis_y, lean, working arm deg, out, free arm deg
-        (-16.0, 57.0, 62, -24, 0.00, -34),
-        (-13.0, 58.6, 55, -13, 0.10, -24),
-        (-8.5, 60.6, 42, 0, 0.30, -8),
-        (-3.5, 63.0, 26, 16, 0.55, 8),
-        (0.0, 65.0, 12, 32, 0.80, 18),
-        (0.5, 66.2, 4, 46, 0.95, 22),
-        (1.0, 66.6, 0, 56, 1.00, 20),
-        (1.0, 66.7, -2, 62, 1.00, 16),
+        (-15.0, 61.5, 64, -27, 0.00, -34),
+        (-12.0, 62.2, 57, -15, 0.10, -24),
+        (-8.0, 63.2, 44, 0, 0.32, -8),
+        (-3.5, 64.4, 28, 17, 0.55, 8),
+        (0.0, 65.6, 14, 39, 0.78, 18),
+        (0.5, 66.2, 6, 58, 0.93, 22),
+        (1.0, 66.6, 1, 80, 1.00, 20),
+        (1.0, 66.7, -1, 90, 1.00, 16),
     ]
     for px, py, lean, deg, o, fdeg in K:
         ang, woff, grips = hold(deg, o)
         out.append(spec((px, py), lean=lean, feet=stance(yaw=12, width=9.5, fore=2),
                         armang=ang, woff=woff, grips=grips,
                         free={'B': free_swing(fdeg)},
-                        poles={'F': (-0.5, -0.8, 0.0), 'B': (-0.9, -0.3, 0.0)}))
+                        poles={'F': (-0.5, -0.8, 0.0), 'B': (-0.9, -0.3, 0.0)},
+                        legpoles=KNEE_BACK))
     return out
 
 
@@ -209,10 +230,11 @@ def alt_sa_swing():
     hand, swings back down and is passed across at the hike.  The loop visits F
     then B, so ping-pong plays the pair back and forth.  Bilateral by design."""
     half = [  # pelvis_x, pelvis_y, lean, arm deg, out, free deg
-        (1.0, 66.6, 0, 54, 1.00, 18),
-        (0.0, 65.0, 12, 30, 0.80, 12),
-        (-8.5, 60.6, 42, -2, 0.30, -10),
-        (-16.0, 57.0, 62, -24, 0.00, -30),
+        (1.0, 66.7, -1, 90, 1.00, 16),
+        (0.5, 66.2, 6, 58, 0.93, 20),
+        (-3.5, 64.4, 28, 17, 0.55, 12),
+        (-8.0, 63.2, 44, 0, 0.32, -6),
+        (-15.0, 61.5, 64, -27, 0.00, -30),
     ]
     K = [(p, 'F', 3.0) for p in half] + [(p, 'B', -3.0) for p in reversed(half)]
     out = []
@@ -223,7 +245,8 @@ def alt_sa_swing():
                         armang={hand: ang['F']}, woff=(woff[0], woff[1], z),
                         grips={hand: grips['F']},
                         free={other: free_swing(fdeg, 16.0)},
-                        poles={hand: (-0.5, -0.8, 0.0), other: (-0.9, -0.3, 0.0)}))
+                        poles={hand: (-0.5, -0.8, 0.0), other: (-0.9, -0.3, 0.0)},
+                        legpoles=KNEE_BACK))
     return out
 
 
@@ -249,13 +272,14 @@ def snatch():
                         armang=ang, woff=woff, grips=grips,
                         free={'B': free_swing(fdeg, 16.0)},
                         poles={'F': (-0.3, -0.9, -0.2), 'B': (-0.9, -0.3, 0.0)},
+                        legpoles=KNEE_BACK,
                         head=(-4 if deg > 100 else 0)))
     return out
 
 
 def deadlift():
-    """Two-hand kettlebell deadlift: hinge to the bell on the floor (hips high,
-    chest proud, shins nearly upright) then stand tall with the bell at the
+    """Two-hand kettlebell deadlift: hinge to the bell on the floor (hips back,
+    knees soft, shins near upright) then stand tall with the bell at the
     thighs.  The arms stay long the whole way."""
     out = []
     K = [  # pelvis_x, pelvis_y, lean, arm deg
@@ -272,36 +296,39 @@ def deadlift():
         out.append(spec((px, py), lean=lean, feet=stance(yaw=10, width=9.5, fore=2),
                         armang=ang, woff=woff, grips=grips,
                         poles={'F': (-0.5, -0.8, 0.0), 'B': (-0.5, -0.8, 0.0)},
+                        legpoles=KNEE_BACK,
                         head=(-6 if lean > 40 else 0)))
     return out
 
 
 def suitcase_deadlift():
     """Suitcase deadlift: the deadlift hinge with the bell in ONE hand at the
-    side, the free arm out for balance and the torso square. Working arm = F."""
+    side, the free arm hanging by your side, torso square. Working arm = F."""
     out = []
-    K = [  # pelvis_x, pelvis_y, lean, arm deg, free deg
-        (-15.0, 50.0, 60, 0, -22),
-        (-12.5, 52.5, 54, 0, -18),
-        (-9.0, 56.0, 44, 0, -14),
-        (-5.0, 59.5, 31, 0, -10),
-        (-1.5, 63.0, 17, 0, -8),
-        (0.5, 65.6, 6, 0, -6),
-        (1.0, 66.5, 0, 0, -6),
+    K = [  # pelvis_x, pelvis_y, lean, arm deg
+        (-15.0, 50.0, 60, 0),
+        (-12.5, 52.5, 54, 0),
+        (-9.0, 56.0, 44, 0),
+        (-5.0, 59.5, 31, 0),
+        (-1.5, 63.0, 17, 0),
+        (0.5, 65.6, 6, 0),
+        (1.0, 66.5, 0, 0),
     ]
-    for px, py, lean, deg, fdeg in K:
+    for px, py, lean, deg in K:
         ang, woff, grips = hold(deg, 0.0)
         out.append(spec((px, py), lean=lean, feet=stance(yaw=10, width=10, fore=2),
                         armang=ang, woff=woff, grips=grips,
-                        free={'B': free_swing(fdeg, 10.0)},
+                        free={'B': ('hang', 0)},
                         poles={'F': (-0.5, -0.8, 0.0), 'B': (-0.8, -0.4, 0.2)},
+                        legpoles=KNEE_BACK,
                         head=(-6 if lean > 40 else 0)))
     return out
 
 
 def sumo_row():
-    """Sumo deadlift high row: wide stance, hinge to the bell between the feet,
-    then drive through the legs and pull the bell to the chest with high elbows."""
+    """Sumo deadlift high row: wide stance with the knees tracking out over the
+    toes, hinge to the bell between the feet, then drive through the legs and
+    pull the bell to the chest with high elbows."""
     out = []
     K = [  # pelvis_x, pelvis_y, lean, arm deg, out
         (-18.0, 46.0, 58, 0, 0.0),
@@ -315,13 +342,15 @@ def sumo_row():
         out.append(spec((px, py), lean=lean, feet=stance(yaw=40, width=20, fore=1),
                         armang=ang, woff=woff, grips=grips,
                         poles={'F': (-0.4, -0.85, 0.1), 'B': (-0.4, -0.85, -0.1)},
+                        legpoles=KNEE_OUT,
                         head=(-6 if lean > 40 else 0)))
     # top of the high row: bell racked at the chest, elbows driven high and wide
     sho = sho_of(0.0, 64.5, 6)
     out.append(spec((0.0, 64.5), lean=6, feet=stance(yaw=40, width=20, fore=1),
                     bell=(sho[0] + 15.0, sho[1] - 12.0, 0.0),
                     grips={'F': (0.0, 12.0, 8.0), 'B': (0.0, 12.0, -8.0)},
-                    poles={'F': (0.1, 0.9, 0.55), 'B': (0.1, 0.9, -0.55)}))
+                    poles={'F': (0.1, 0.9, 0.55), 'B': (0.1, 0.9, -0.55)},
+                    legpoles=KNEE_OUT))
     return out
 
 
@@ -340,23 +369,24 @@ def clean_press():
         out.append(spec((px, py), lean=lean, feet=stance(yaw=10, width=9.5, fore=2),
                         armang=ang, woff=woff, grips=grips,
                         free={'B': free_swing(fdeg, 12.0)},
-                        poles={'F': (-0.6, -0.7, -0.1), 'B': (-0.9, -0.3, 0.0)}))
+                        poles={'F': (-0.6, -0.7, -0.1), 'B': (-0.9, -0.3, 0.0)},
+                        legpoles=KNEE_BACK))
     # rack: bell on the forearm at the chest, elbow tucked down, knees soft
     sho = sho_of(0.0, 63.5, 4)
     out.append(spec((0.0, 63.5), lean=4, feet=stance(yaw=10, width=9.5, fore=2),
                     bell=(sho[0] + 16.0, sho[1] - 14.0, 14.0),
                     grips={'F': (0.0, 12.0, 0.0)}, free={'B': ('hang', 0)},
-                    poles={'F': (-0.35, -0.93, 0.0)}))
+                    poles={'F': (-0.35, -0.93, 0.0)}, legpoles=KNEE_FWD))
     # press: elbow under the bell, bell drives straight up
     sho = sho_of(0.0, 66.2, 0)
     out.append(spec((0.0, 66.2), lean=0, feet=stance(yaw=10, width=9.5, fore=2),
                     bell=(sho[0] + 15.0, sho[1] + 16.0, 15.0),
                     grips={'F': (0.0, -2.0, 0.0)}, free={'B': ('hang', 0)},
-                    poles={'F': (0.45, -0.85, 0.05)}))
+                    poles={'F': (0.45, -0.85, 0.05)}, legpoles=KNEE_FWD))
     ang, woff, grips = hold(172, 1.0)
     out.append(spec((0.0, 66.6), lean=-1, feet=stance(yaw=10, width=9.0, fore=2),
                     armang=ang, woff=woff, grips=grips, free={'B': ('hang', 0)},
-                    poles={'F': (-0.3, 0.9, -0.2)}))
+                    poles={'F': (-0.3, 0.9, -0.2)}, legpoles=KNEE_FWD))
     return out
 
 
@@ -396,65 +426,68 @@ def thruster():
 # ===================================================================== SQUATS
 def goblet_squat():
     """Goblet squat: bell held at the chest, elbows inside the knees, hips sink
-    below parallel, torso tall."""
+    below parallel, torso tall.  One-way list (stand -> bottom); ping-pong brings
+    it back up, so it is one fluid squat with no half-squat pause."""
     out = []
-    for py, lean in [(66.4, 4), (56.0, 10), (46.0, 16), (37.0, 22), (32.0, 26),
-                     (37.0, 22), (46.0, 16), (56.0, 10)]:
+    for py, lean in [(66.4, 4), (56.0, 10), (46.0, 16), (37.0, 22), (32.0, 26)]:
         sho = sho_of(0.0, py, lean)
         out.append(spec((0.0, py), lean=lean, feet=stance(yaw=22, width=14, fore=2),
                         bell=(sho[0] + 16.0, sho[1] - 17.0, 0.0),
                         grips={'F': (0.0, 12.0, 9.0), 'B': (0.0, 12.0, -9.0)},
-                        poles={'F': (-0.35, -0.9, -0.25), 'B': (-0.35, -0.9, 0.25)}))
+                        poles={'F': (-0.35, -0.9, -0.25), 'B': (-0.35, -0.9, 0.25)},
+                        legpoles=KNEE_FWD))
     return out
 
 
 def sumo_squat():
-    """Sumo squat: very wide stance, toes out, knees tracking over the toes;
-    bell held at the chest."""
+    """Sumo squat: very wide stance, toes out, knees pushed WIDE out over the
+    toes (never collapsing inward); bell held at the chest.  One-way list."""
     out = []
-    for py, lean in [(65.5, 4), (55.0, 10), (45.0, 16), (36.0, 22), (31.0, 26),
-                     (36.0, 22), (45.0, 16), (55.0, 10)]:
+    for py, lean in [(65.5, 4), (55.0, 10), (45.0, 16), (36.0, 22), (31.0, 26)]:
         sho = sho_of(0.0, py, lean)
         out.append(spec((0.0, py), lean=lean, feet=stance(yaw=44, width=21, fore=2),
                         bell=(sho[0] + 16.0, sho[1] - 17.0, 0.0),
                         grips={'F': (0.0, 12.0, 9.0), 'B': (0.0, 12.0, -9.0)},
-                        poles={'F': (-0.3, -0.9, -0.45), 'B': (-0.3, -0.9, 0.45)}))
+                        poles={'F': (-0.3, -0.9, -0.45), 'B': (-0.3, -0.9, 0.45)},
+                        legpoles=KNEE_OUT))
     return out
 
 
 def overhead_squat():
     """Overhead squat: bell locked out overhead for the whole squat, arms long,
-    ribs stacked; hips sink below parallel without the bell drifting forward."""
+    ribs stacked; hips sink below parallel without the bell drifting forward.
+    One-way list."""
     out = []
     ang, woff, grips = hold(176, 1.0, two=True, wh=8.0)
-    for py, lean in [(66.4, 2), (56.0, 8), (46.0, 14), (37.0, 20), (32.0, 24),
-                     (37.0, 20), (46.0, 14), (56.0, 8)]:
+    for py, lean in [(66.4, 2), (56.0, 8), (46.0, 14), (37.0, 20), (32.0, 24)]:
         out.append(spec((0.0, py), lean=lean, feet=stance(yaw=20, width=14, fore=2),
                         armang=ang, woff=woff, grips=grips,
-                        poles={'F': (-0.25, 0.92, -0.3), 'B': (-0.25, 0.92, 0.3)}))
+                        poles={'F': (-0.25, 0.92, -0.3), 'B': (-0.25, 0.92, 0.3)},
+                        legpoles=KNEE_FWD))
     return out
 
 
 def split_squat():
     """Split squat: long staggered stance, bell at the chest; the back knee sinks
-    toward the floor and the front heel drives the stand."""
+    toward the floor and the front heel drives the stand.  One-way list."""
     out = []
     F_ANK = (14.0, A_ANKLE, 9.0)
     B_ANK = (-26.0, A_ANKLE, -9.0)
     feet = {'F': (F_ANK, toe_at(F_ANK, 4)), 'B': (B_ANK, toe_at(B_ANK, -6))}
-    for py, lean in [(60.0, 4), (52.0, 6), (44.0, 8), (37.0, 10), (35.0, 10),
-                     (37.0, 10), (44.0, 8), (52.0, 6)]:
+    for py, lean in [(60.0, 4), (52.0, 6), (44.0, 8), (37.0, 10), (35.0, 10)]:
         sho = sho_of(0.0, py, lean)
         out.append(spec((0.0, py), lean=lean, feet=feet,
                         bell=(sho[0] + 16.0, sho[1] - 16.0, 0.0),
                         grips={'F': (0.0, 12.0, 9.0), 'B': (0.0, 12.0, -9.0)},
-                        poles={'F': (-0.3, -0.9, -0.25), 'B': (-0.3, -0.9, 0.25)}))
+                        poles={'F': (-0.3, -0.9, -0.25), 'B': (-0.3, -0.9, 0.25)},
+                        legpoles=KNEE_FWD))
     return out
 
 
 def lateral_lunge():
     """Lateral lunge: step out to the side, sit the hips back over that leg while
-    the other stays long, then push back to the start.  The step lives in z."""
+    the other stays long, then push back to the start.  The step lives in z.
+    One-way list (stand -> bottom)."""
     out = []
 
     def one(py, lean, lat, fz, bz, px, lift=0.0):
@@ -466,86 +499,102 @@ def lateral_lunge():
                     feet={'F': (fa, ftoe), 'B': (ba, toe_at(ba, -8))},
                     bell=(sho[0] + 15.0, sho[1] - 16.0, sho[2]),
                     grips={'F': (0.0, 12.0, 9.0), 'B': (0.0, 12.0, -9.0)},
-                    poles={'F': (-0.3, -0.9, -0.2), 'B': (-0.3, -0.9, 0.2)})
+                    poles={'F': (-0.3, -0.9, -0.2), 'B': (-0.3, -0.9, 0.2)},
+                    legpoles=KNEE_OUT)
 
     out.append(one(66.0, 3, 0.0, 9.5, -9.5, 0.0))                    # standing
     out.append(one(63.0, 5, 4.0, 26.0, -11.0, 2.0, lift=4.0))        # stepping out
     out.append(one(50.0, 8, 8.0, 31.0, -22.0, 4.0))                  # sinking over it
     out.append(one(39.0, 10, 10.0, 32.0, -30.0, 5.0))                # bottom
-    out.append(one(50.0, 8, 8.0, 31.0, -26.0, 4.0))                  # pushing back
-    out.append(one(63.0, 5, 4.0, 22.0, -16.0, 2.0, lift=3.0))
     return out
 
 
 # ============================================================== UPPER BODY
 def curl():
-    """Curl: elbow pinned to the ribs, the bell swings from the hang to the
-    shoulder on a fixed elbow; the bell follows the forearm.  Working arm = F."""
+    """Two-hand curl: both hands on the bell horns, elbows pinned to the ribs,
+    the bell swings from the hang at the thighs up to the shoulders on a fixed
+    elbow and continues the forearm line.  Bilateral: one fluid half-rep list."""
     out = []
-    for phi in (10, 44, 84, 124, 156, 172):
-        sho = sho_of(0.0, 66.4, 0)
-        E = (sho[0] + 1.0, sho[1] - A_UARM)
-        d = (math.sin(math.radians(phi)), -math.cos(math.radians(phi)))
-        wr = (E[0] + A_FARM * d[0], E[1] + A_FARM * d[1])
-        k = min(1.0, max(0.0, (phi - 20.0) / 80.0))
-        gx, gy = d[0] * k, d[1] * k - (1.0 - k)
-        gl = math.hypot(gx, gy) or 1.0
-        grip = (gx / gl * GRIP, gy / gl * GRIP, 0.0)
-        bell = (wr[0] - grip[0], wr[1] - grip[1], 15.8)
+    sho_y = 66.4 + A_TRUNK
+    Ey = sho_y - A_UARM                       # elbows pinned at the sides
+    hz = 5.4                                  # half the hand spread on the horns
+    Lin = math.sqrt(max(1.0, A_FARM ** 2 - (15.8 - hz) ** 2))
+    for phi in (0, 26, 52, 78, 104, 130, 156, 176):
+        a = math.radians(phi)
+        d = (math.sin(a), -math.cos(a))       # forearm direction (0 = straight down)
+        bell = (d[0] * (Lin + GRIP), Ey + d[1] * (Lin + GRIP), 0.0)
+        grip = (-d[0] * GRIP, -d[1] * GRIP)
         out.append(spec((0.0, 66.4), lean=0, feet=stance(yaw=8, width=9.5, fore=2),
-                        bell=bell, grips={'F': grip}, free={'B': ('hang', 0)},
-                        poles={'F': (0.0, -1.0, 0.0)}))
+                        bell=bell,
+                        grips={'F': (grip[0], grip[1], hz), 'B': (grip[0], grip[1], -hz)},
+                        poles={'F': (-0.65, -0.7, 0.25), 'B': (-0.65, -0.7, -0.25)},
+                        legpoles=KNEE_FWD))
     return out
 
 
 def press():
-    """Single-arm press: from the rack at the shoulder the bell drives straight
-    up to a vertical lockout over the ear. Working arm = F."""
+    """Two-hand kettlebell press: both hands on the bell, from the rack at the
+    chest the bell drives straight up to a vertical lockout over the head.
+    Bilateral: one-way list played out and back."""
     out = []
     sho = sho_of(0.0, 66.2, 0)
+    # rack: bell at the chest, elbows tucked down and in
     out.append(spec((0.0, 66.2), lean=0, feet=stance(yaw=8, width=9.5, fore=2),
-                    bell=(sho[0] + 15.0, sho[1] - 4.0, 15.8), grips={'F': (0.0, 6.0, 0.0)},
-                    free={'B': ('hang', 0)}, poles={'F': (-0.3, -0.95, 0.0)}))
+                    bell=(sho[0] + 15.0, sho[1] - 13.0, 0.0),
+                    grips={'F': (0.0, 12.0, 7.5), 'B': (0.0, 12.0, -7.5)},
+                    poles={'F': (-0.35, -0.93, 0.15), 'B': (-0.35, -0.93, -0.15)},
+                    legpoles=KNEE_FWD))
+    # drive: bell clears the face, elbows out and under it
     out.append(spec((0.0, 66.4), lean=0, feet=stance(yaw=8, width=9.5, fore=2),
-                    bell=(sho[0] + 19.0, sho[1] + 12.0, 15.8), grips={'F': (0.0, -6.0, 0.0)},
-                    free={'B': ('hang', 0)}, poles={'F': (0.45, -0.85, 0.0)}))
+                    bell=(sho[0] + 15.0, sho[1] + 6.0, 0.0),
+                    grips={'F': (0.0, -8.0, 7.5), 'B': (0.0, -8.0, -7.5)},
+                    poles={'F': (0.45, -0.85, 0.2), 'B': (0.45, -0.85, -0.2)},
+                    legpoles=KNEE_FWD))
     out.append(spec((0.0, 66.5), lean=0, feet=stance(yaw=8, width=9.5, fore=2),
-                    bell=(sho[0] + 18.0, sho[1] + 30.0, 15.8), grips={'F': (0.0, -14.0, 0.0)},
-                    free={'B': ('hang', 0)}, poles={'F': (0.3, -0.9, -0.15)}))
-    ang, woff, grips = hold(172, 1.0)
+                    bell=(sho[0] + 12.0, sho[1] + 28.0, 0.0),
+                    grips={'F': (0.0, -12.0, 7.5), 'B': (0.0, -12.0, -7.5)},
+                    poles={'F': (0.3, -0.9, 0.25), 'B': (0.3, -0.9, -0.25)},
+                    legpoles=KNEE_FWD))
+    # lockout: arms straight overhead, bell centred over the head
+    ang, woff, grips = hold(177, 1.0, two=True, wh=7.5)
     out.append(spec((0.0, 66.6), lean=-1, feet=stance(yaw=8, width=9.0, fore=2),
-                    armang=ang, woff=woff, grips=grips, free={'B': ('hang', 0)},
-                    poles={'F': (-0.3, 0.9, -0.2)}))
+                    armang=ang, woff=woff, grips=grips,
+                    poles={'F': (-0.25, 0.9, 0.25), 'B': (-0.25, 0.9, -0.25)},
+                    legpoles=KNEE_FWD))
     return out
 
 
 def push_press():
     """Single-arm push press: a quick knee dip, then the legs drive the bell
-    overhead to the same lockout as the strict press. Working arm = F."""
+    overhead to the same lockout as the strict press; the free arm stays by the
+    side. Working arm = F."""
     out = []
     sho = sho_of(0.0, 66.0, 0)
     out.append(spec((0.0, 66.0), lean=0, feet=stance(yaw=8, width=9.5, fore=2),
                     bell=(sho[0] + 15.0, sho[1] - 4.0, 15.8), grips={'F': (0.0, 6.0, 0.0)},
-                    free={'B': ('hang', 0)}, poles={'F': (-0.3, -0.95, 0.0)}))
+                    free={'B': ('hang', 0)}, poles={'F': (-0.3, -0.95, 0.0)},
+                    legpoles=KNEE_FWD))
     sho = sho_of(0.0, 57.0, 6)
     out.append(spec((0.0, 57.0), lean=6, feet=stance(yaw=8, width=9.5, fore=2),
                     bell=(sho[0] + 16.0, sho[1] - 3.0, 15.8), grips={'F': (0.0, 6.0, 0.0)},
-                    free={'B': ('hang', 0)}, poles={'F': (-0.3, -0.95, 0.0)}))
+                    free={'B': ('hang', 0)}, poles={'F': (-0.3, -0.95, 0.0)},
+                    legpoles=KNEE_FWD))
     sho = sho_of(0.0, 66.4, -2)
     out.append(spec((0.0, 66.4), lean=-2, feet=stance(yaw=8, width=9.0, fore=2),
                     bell=(sho[0] + 15.0, sho[1] + 18.0, 15.8), grips={'F': (0.0, -8.0, 0.0)},
-                    free={'B': ('hang', 0)}, poles={'F': (0.45, -0.85, 0.0)}))
+                    free={'B': ('hang', 0)}, poles={'F': (0.45, -0.85, 0.0)},
+                    legpoles=KNEE_FWD))
     ang, woff, grips = hold(174, 1.0)
     out.append(spec((0.0, 66.4), lean=-2, feet=stance(yaw=8, width=9.0, fore=2),
                     armang=ang, woff=woff, grips=grips, free={'B': ('hang', 0)},
-                    poles={'F': (-0.25, 0.9, -0.2)}))
+                    poles={'F': (-0.25, 0.9, -0.2)}, legpoles=KNEE_FWD))
     return out
 
 
 def bent_row():
     """Bent-over row: hinge to ~45 degrees with a flat back and soft knees, let
     the bell hang, then row it up to the ribs and squeeze the shoulder blade.
-    Working arm = F."""
+    The hand stays wrapped on the handle for the whole rep. Working arm = F."""
     out = []
     for deg, lift in [(0, 0.0), (10, 0.35), (22, 0.7), (30, 1.0)]:
         px, py, lean = -14.0, 58.0, 52.0
@@ -557,12 +606,12 @@ def bent_row():
         if lift >= 1.0:
             out.append(spec((px, py), lean=lean, feet=stance(yaw=10, width=10, fore=0),
                             bell=bell, grips={'F': GRIPV}, free={'B': ('hang', 0)},
-                            poles={'F': (-0.95, 0.3, -0.2)}))
+                            poles={'F': (-0.95, 0.3, -0.2)}, legpoles=KNEE_BACK))
         else:
             out.append(spec((px, py), lean=lean, feet=stance(yaw=10, width=10, fore=0),
                             armang=ang, woff=woff, grips=grips,
                             free={'B': ('hang', 0)},
-                            poles={'F': (-0.7, -0.5, -0.2)}))
+                            poles={'F': (-0.7, -0.5, -0.2)}, legpoles=KNEE_BACK))
     return out
 
 
@@ -638,33 +687,45 @@ def plank_pass():
 
 
 def halo():
-    """Halo: the bell circles the head, kept close: across the chest, past the
-    working ear, behind the head, past the far ear and back. Working arm = F."""
+    """Halo: BOTH hands on the bell horns.  The bell starts at one hip, rises
+    around the back of the head and comes down at the other hip; the list is
+    one-way and the app's ping-pong reverses it back to the first hip."""
     out = []
-    C = (0.0, 111.0, 0.0)
-    for ang in (0, 72, 144, 216, 288):
-        a = math.radians(ang)
-        bell = (C[0] + 21.0 * math.sin(a), C[1], C[2] + 21.0 * math.cos(a))
+    K = [  # bell centre: hip -> side of head -> back of head -> side -> other hip
+        (4.0, 72.0, 20.0),
+        (4.0, 90.0, 23.0),
+        (-14.0, 106.0, 19.0),
+        (-25.0, 110.0, 0.0),
+        (-14.0, 106.0, -19.0),
+        (4.0, 90.0, -23.0),
+        (4.0, 72.0, -20.0),
+    ]
+    for bell in K:
         out.append(spec((0.0, 66.4), lean=0, feet=stance(yaw=8, width=9.5, fore=2),
-                        bell=bell, grips={'F': (0.0, 12.0, 0.0)},
-                        free={'B': ('hang', 0)},
-                        poles={'F': (0.0, -0.8, -0.4)}))
+                        bell=bell,
+                        grips={'F': (0.0, 13.0, 6.5), 'B': (0.0, 13.0, -6.5)},
+                        poles={'F': (0.25, -0.35, 0.9), 'B': (0.25, -0.35, -0.9)},
+                        legpoles=KNEE_FWD))
     return out
 
 
 # ================================================================ FLOOR / CORE
 def hip_thrust():
-    """Hip thrust: upper back on the floor, feet flat, bell cupped on the hips --
-    drive the hips up until shoulder, hip and knee line up, then lower."""
+    """Hip thrust: upper back and head stay on the floor the whole time, feet
+    flat, bell held on the hips with both hands.  The hips drive up until
+    shoulders, hips and knees line up, then lower.  One-way list (floor -> top);
+    knees track up-forward over the feet and never splay inward."""
     out = []
-    feet = flat(24.0, 10.0, 8.0)
-    for py in (14.5, 20.0, 25.5, 30.0, 32.0, 30.0, 25.5, 20.0):
-        c = max(-0.95, min(-0.05, (8.0 - py) / A_TRUNK))
-        lean = -math.degrees(math.acos(c))
-        out.append(spec((0.0, py), lean=lean, feet=feet,
-                        bell=(0.5, py + 4.0, 0.0),
-                        grips={'F': (0.0, 2.0, 12.0), 'B': (0.0, 2.0, -12.0)},
-                        poles={'F': (0.2, -0.9, 0.4), 'B': (0.2, -0.9, -0.4)}))
+    feet = flat(32.0, 10.0, 10.0)
+    S = (-22.0, 9.6)                       # shoulder centre pinned to the floor
+    for lean in (-90.0, -98.0, -107.0, -116.0, -125.0):
+        u = upv(lean)
+        pelvis = (S[0] - u[0] * A_TRUNK, S[1] - u[1] * A_TRUNK, 0.0)
+        bell = (pelvis[0] - 5.0, pelvis[1] + 2.0, 0.0)
+        out.append(spec(pelvis, lean=lean, feet=feet, bell=bell,
+                        grips={'F': (0.0, 6.0, 6.5), 'B': (0.0, 6.0, -6.5)},
+                        poles={'F': (0.2, -0.92, 0.35), 'B': (0.2, -0.92, -0.35)},
+                        legpoles={'F': (0.72, 0.65, 0.22), 'B': (0.72, 0.65, -0.22)}))
     return out
 
 
@@ -684,75 +745,89 @@ def pullover():
 
 def leg_raise():
     """Kettlebell leg raise: lying on the back with the bell locked out over the
-    chest in both hands; the legs lift from flat to above vertical and lower
-    again without arching the back."""
+    chest in both hands; the legs START flat on the floor and lift to above
+    vertical (then ping-pong lowers them) without arching the back."""
     out = []
     ang, woff, grips = hold(180, 1.0, two=True, wh=8.0)
-    P = (20.0, 9.0)
+    P = (12.0, 9.0)
     L = A_THIGH + A_SHANK
-    for deg in (0, 30, 58, 80, 96):
+    for deg in (0, 24, 48, 72, 95):
         a = math.radians(deg)
         if deg == 0:
-            ax = P[0] - math.sqrt(max(1.0, (L * 0.997) ** 2 - (9.0 - A_ANKLE) ** 2))
+            ax = P[0] + math.sqrt(max(1.0, (L * 0.997) ** 2 - (9.0 - A_ANKLE) ** 2))
             ay = A_ANKLE
         else:
-            ax = P[0] - L * 0.997 * math.cos(a)
+            ax = P[0] + L * 0.997 * math.cos(a)
             ay = 9.0 + L * 0.997 * math.sin(a)
         # toes pulled back toward the shin: foot roughly perpendicular to the leg
         fa = a + math.radians(80)
         tx, ty = ax + A_FOOT * math.cos(fa), ay + A_FOOT * math.sin(fa)
         feet = {'F': ((ax, ay, 9.0), (tx, ty, 9.0)),
                 'B': ((ax, ay, -9.0), (tx, ty, -9.0))}
-        out.append(spec(P, lean=-90, feet=feet, armang=ang, woff=woff, grips=grips))
+        out.append(spec(P, lean=-90, feet=feet, armang=ang, woff=woff, grips=grips,
+                        legpoles=KNEE_FWD))
     return out
 
 
 def russian_twist():
     """Russian twist: seated, torso leaned back and tall, heels down; rotate the
-    ribcage and swing the bell from one side to the other and back."""
+    ribcage side to side and drop the bell all the way down beside each hip at
+    the twist extremes.  Whole loop listed (centre -> right -> centre -> left ->
+    centre)."""
     out = []
     feet = flat(24.0, 12.0, 10.0)
-    px, py, lean = 0.0, 14.0, -34.0
+    px, py, lean = 0.0, 12.0, -30.0
     sho = sho_of(px, py, lean)
-    u = upv(lean)
-    F = cross(u, (0.0, 0.0, 1.0))
-    for tw in (0.0, 54.0, 0.0, -54.0, 0.0):
-        off = (F[0] * 22.0 + u[0] * 2.0, F[1] * 22.0 + u[1] * 2.0, F[2] * 22.0 + u[2] * 2.0)
-        o = rot_about(off, u, tw)
-        bell = (sho[0] + o[0], sho[1] + o[1], sho[2] + o[2])
+    for tw in (0.0, 50.0, 0.0, -50.0, 0.0):
+        if tw == 0.0:
+            bell = (sho[0] + 22.0, sho[1] - 8.0, 0.0)
+        else:
+            side = -1.0 if tw > 0 else 1.0        # bell drops beside that hip
+            bell = (px + 8.0, py + 6.5, side * 17.5)
         out.append(spec((px, py), lean=lean, twist=tw, feet=feet, bell=bell,
-                        grips={'F': (0.0, 9.0, 8.0), 'B': (0.0, 9.0, -8.0)},
-                        poles={'F': (-0.3, -0.85, 0.3), 'B': (-0.3, -0.85, -0.3)}))
+                        grips={'F': (0.0, 13.0, 8.0), 'B': (0.0, 13.0, -8.0)},
+                        poles={'F': (-0.3, -0.85, 0.3), 'B': (-0.3, -0.85, -0.3)},
+                        legpoles=KNEE_FWD))
     return out
 
 
 def side_plank():
-    """Side plank: on the right forearm and the edges of the feet, the top hand
-    holds the bell at the chest -- the hips sag, then drive up until the body is
-    one straight line.  Rolled 90 degrees, so the side view carries it."""
+    """Side plank: on the right forearm and the edges of the feet, the forearm
+    flat on the ground (elbow under the shoulder, hand pointing forward), the
+    top hand holding the bell at the chest.  Rolled +90 degrees so the
+    supporting side faces the side-view camera.  One-way list (sag -> up)."""
     out = []
-    px = 0.0
-    for py in (20.0, 25.0, 29.8):
-        ankF, ankB = (-53.0, 9.5, 0.0), (-58.0, 4.6, 0.0)
-        feet = {'F': (ankF, toe_point(ankF, (0.95, -0.22, 0.12))),
-                'B': (ankB, toe_point(ankB, (0.95, -0.18, -0.06)))}
-        sho_x = px + A_TRUNK
-        wB = (sho_x + 20.0, 5.0, -1.0)
-        out.append(spec((px, py, 0.0), lean=90.0, roll=-90.0, feet=feet,
-                        bell=(sho_x - 10.0, py + 4.0, 11.0),
-                        grips={'F': (0.0, 6.0, -10.0)},
-                        free={'B': wB},
-                        poles={'F': (-0.2, -0.9, 0.35), 'B': (0.3, -0.9, -0.3)}))
+    for py, lean in ((22.0, 60.0), (27.0, 66.0), (31.5, 72.0)):
+        u = upv(lean)
+        Lr = rot_about((0.0, 0.0, 1.0), u, 90.0)          # rolled +90: F is down
+        sho_c = (u[0] * A_TRUNK, py + u[1] * A_TRUNK, 0.0)
+        sho_F = tuple(sho_c[i] + Lr[i] * SHO_HW for i in range(3))
+        sho_B = tuple(sho_c[i] - Lr[i] * SHO_HW for i in range(3))
+        # supporting forearm lies flat: wrist a forearm length ahead on the floor
+        wF = (sho_F[0] + 0.5 + A_FARM * 0.98, 4.9, sho_F[2])
+        # top (B) hand holds the bell at the chest
+        bell = (sho_c[0] - 9.0, py + 8.0, 9.0)
+        ankF, ankB = (-48.0, 9.5, 0.0), (-52.0, 4.6, 0.0)
+        feet = {'F': (ankF, toe_point(ankF, (0.95, -0.18, 0.06))),
+                'B': (ankB, toe_point(ankB, (0.95, -0.22, -0.12)))}
+        out.append(spec((0.0, py, 0.0), lean=lean, roll=90.0, feet=feet,
+                        bell=bell,
+                        grips={'B': (0.0, 8.0, -9.0)},
+                        free={'F': wF},
+                        poles={'F': (-0.77, -0.64, 0.0), 'B': (-0.2, -0.9, -0.35)},
+                        legpoles={'F': (0.72, 0.65, 0.05), 'B': (0.72, 0.65, -0.05)}))
     return out
 
 
 def tgu():
-    """Turkish get-up: bell locked out over the working shoulder, roll up to the
-    elbow, post the free hand, bridge, sweep the trailing leg through to a
-    half-kneel and stand.  Working arm = F keeps the bell vertical throughout;
-    the app plays the sequence out and back (up, then down)."""
+    """Turkish get-up: bell locked out over the working shoulder in the working
+    hand, the spare arm held straight out to the side for balance; roll up,
+    bridge, sweep the trailing leg through to a half-kneel and stand.  Working
+    arm = F keeps the bell vertical throughout; the app plays the sequence out
+    and back (up, then down) and mirrors both views for the L/R pair."""
     out = []
     ang, woff, grips = hold(176, 1.0, wh=0.0)
+    bal = {'B': side_arm(84.0)}
 
     def fk(fx, bx, bent_b=False):
         """Feet for the floor phase: F foot flat, B leg long with toes up."""
@@ -762,38 +837,35 @@ def tgu():
 
     # 0 supine: bell up, working-side knee bent, other leg long
     out.append(spec((0.0, 9.0), lean=-90.0, feet=fk(22.0, 60.0),
-                    armang=ang, woff=woff, grips=grips, free={'B': 'hang'},
-                    poles={'F': (-0.5, 0.8, -0.3)}))
+                    armang=ang, woff=woff, grips=grips, free=bal,
+                    poles={'F': (-0.5, 0.8, -0.3), 'B': (-0.2, -0.9, -0.4)}))
     # 1 roll up onto the free elbow
     out.append(spec((0.0, 12.0), lean=-52.0, feet=fk(22.0, 57.0),
-                    armang=ang, woff=woff, grips=grips,
-                    free={'B': (-22.0, 6.0, -14.0)},
-                    poles={'F': (-0.5, 0.8, -0.3), 'B': (-0.4, -0.85, -0.3)}))
+                    armang=ang, woff=woff, grips=grips, free=bal,
+                    poles={'F': (-0.5, 0.8, -0.3), 'B': (-0.2, -0.9, -0.4)}))
     # 2 post the free hand, hips still low
     out.append(spec((-2.0, 14.0), lean=-38.0, feet=fk(24.0, 51.0),
-                    armang=ang, woff=woff, grips=grips,
-                    free={'B': (-16.0, 5.0, -16.0)},
-                    poles={'F': (-0.5, 0.8, -0.3), 'B': (-0.35, -0.9, -0.25)}))
+                    armang=ang, woff=woff, grips=grips, free=bal,
+                    poles={'F': (-0.5, 0.8, -0.3), 'B': (-0.2, -0.9, -0.4)}))
     # 3 bridge: hips high on the posted hand and the front foot
     out.append(spec((0.0, 24.0), lean=-40.0, feet=fk(28.0, 51.0),
-                    armang=ang, woff=woff, grips=grips,
-                    free={'B': (-12.0, 5.0, -16.0)},
-                    poles={'F': (-0.5, 0.8, -0.3), 'B': (-0.35, -0.9, -0.25)}))
+                    armang=ang, woff=woff, grips=grips, free=bal,
+                    poles={'F': (-0.5, 0.8, -0.3), 'B': (-0.2, -0.9, -0.4)}))
     # 4 half-kneel: trailing shin flat on the floor, torso upright
     fa = (26.0, A_ANKLE, 9.0)
     ba = (-30.0, A_ANKLE, -10.0)
     out.append(spec((0.0, 33.0), lean=-4.0,
                     feet={'F': (fa, toe_at(fa, 4)), 'B': (ba, toe_at(ba, 0))},
-                    armang=ang, woff=woff, grips=grips, free={'B': ('hang', 0)}))
+                    armang=ang, woff=woff, grips=grips, free=bal))
     # 5 rise through the front leg
     fa = (22.0, A_ANKLE, 9.0)
     ba = (-14.0, A_ANKLE, -10.0)
     out.append(spec((4.0, 50.0), lean=0.0,
                     feet={'F': (fa, toe_at(fa, 4)), 'B': (ba, toe_at(ba, 0))},
-                    armang=ang, woff=woff, grips=grips, free={'B': ('hang', 0)}))
+                    armang=ang, woff=woff, grips=grips, free=bal))
     # 6 stand tall, feet brought in
     out.append(spec((0.0, 66.4), lean=0.0, feet=stance(yaw=8, width=9.0, fore=1),
-                    armang=ang, woff=woff, grips=grips, free={'B': ('hang', 0)}))
+                    armang=ang, woff=woff, grips=grips, free=bal))
     return out
 
 
