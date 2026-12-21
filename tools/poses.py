@@ -406,40 +406,51 @@ def clean_press():
 
 
 def thruster():
-    """Squat to press: ONE squat, then ONE press.  Bell racked at the chest, sit
-    into a full squat, stand back up, then press the bell overhead on the same
-    3-interval, 470ms-per-keyframe rhythm as the two-hand press (seg is shared
-    across the exercise, so TEMPO is set so seg == 470).  One-way list: the
-    ping-pong lowers the press and squats back down."""
+    """Squat to press: ONE squat then ONE press per rep.  The list runs
+    bottom -> stand -> drive -> high -> lockout, so the engine's ping-pong
+    plays: squat up, press up, press down, squat down.  (Listing the squat
+    both down and up made the return leg squat a second time.)  The press
+    phase reuses the three keyframes of `press` and seg == 470ms, matching
+    the Kettlebell Press speed."""
     out = []
-    def rack_bell(px, py, lean):
-        sho = sho_of(px, py, lean)
-        return (sho[0] + 16.0, sho[1] - 16.0, 0.0)
-
-    # squat phase: stand -> down -> bottom -> up -> stand (racked)
-    for py, lean in [(66.4, 5), (55.0, 11), (38.0, 22), (55.0, 11), (65.4, 4)]:
-        out.append(spec((0.0, py), lean=lean, feet=stance(yaw=20, width=14, fore=2),
-                        bell=rack_bell(0.0, py, lean),
-                        grips={'F': (0.0, 12.0, 8.5), 'B': (0.0, 12.0, -8.5)},
-                        poles={'F': (-0.3, -0.9, -0.3), 'B': (-0.3, -0.9, 0.3)},
-                        legpoles=KNEE_FWD))
-    # press phase: same three keyframes as `press` (drive -> high -> lockout)
-    sho = sho_of(0.0, 65.8, 1)
-    out.append(spec((0.0, 65.8), lean=1, feet=stance(yaw=20, width=14, fore=2),
-                    bell=(sho[0] + 14.0, sho[1] + 14.0, 0.0),
-                    grips={'F': (0.0, -10.0, 7.5), 'B': (0.0, -10.0, -7.5)},
-                    poles={'F': (0.45, -0.85, -0.25), 'B': (0.45, -0.85, 0.25)},
+    # squat bottom: bell racked at the chest, hips below parallel, torso leaning
+    sho = sho_of(0.0, 38.0, 22)
+    out.append(spec((0.0, 38.0), lean=22, feet=stance(yaw=20, width=14, fore=2),
+                    bell=(sho[0] + 16.0, sho[1] - 16.0, 0.0),
+                    grips={'F': (0.0, 12.0, 8.5), 'B': (0.0, 12.0, -8.5)},
+                    poles={'F': (-0.3, -0.9, -0.3), 'B': (-0.3, -0.9, 0.3)},
                     legpoles=KNEE_FWD))
+    # half way up the squat (gives the squat two 470ms beats each way)
+    sho = sho_of(0.0, 55.0, 11)
+    out.append(spec((0.0, 55.0), lean=11, feet=stance(yaw=20, width=14, fore=2),
+                    bell=(sho[0] + 16.0, sho[1] - 16.0, 0.0),
+                    grips={'F': (0.0, 12.0, 8.5), 'B': (0.0, 12.0, -8.5)},
+                    poles={'F': (-0.3, -0.9, -0.3), 'B': (-0.3, -0.9, 0.3)},
+                    legpoles=KNEE_FWD))
+    # stand, bell racked at the chest (= press keyframe 0)
     sho = sho_of(0.0, 66.2, 0)
     out.append(spec((0.0, 66.2), lean=0, feet=stance(yaw=20, width=14, fore=2),
-                    bell=(sho[0] + 11.0, sho[1] + 30.0, 0.0),
-                    grips={'F': (0.0, -12.0, 7.5), 'B': (0.0, -12.0, -7.5)},
-                    poles={'F': (0.3, -0.9, -0.25), 'B': (0.3, -0.9, 0.25)},
+                    bell=(sho[0] + 15.0, sho[1] - 13.0, 0.0),
+                    grips={'F': (0.0, 12.0, 7.5), 'B': (0.0, 12.0, -7.5)},
+                    poles={'F': (-0.35, -0.93, 0.15), 'B': (-0.35, -0.93, -0.15)},
                     legpoles=KNEE_FWD))
-    ang, woff, grips = hold(175, 1.0, two=True, wh=7.5)
-    out.append(spec((0.0, 66.6), lean=-2, feet=stance(yaw=20, width=13, fore=2),
+    # drive: bell clears the face (press keyframe 1)
+    out.append(spec((0.0, 66.4), lean=0, feet=stance(yaw=20, width=14, fore=2),
+                    bell=(sho[0] + 15.0, sho[1] + 6.0, 0.0),
+                    grips={'F': (0.0, -8.0, 7.5), 'B': (0.0, -8.0, -7.5)},
+                    poles={'F': (0.45, -0.85, 0.2), 'B': (0.45, -0.85, -0.2)},
+                    legpoles=KNEE_FWD))
+    # high (press keyframe 2)
+    out.append(spec((0.0, 66.5), lean=0, feet=stance(yaw=20, width=14, fore=2),
+                    bell=(sho[0] + 12.0, sho[1] + 28.0, 0.0),
+                    grips={'F': (0.0, -12.0, 7.5), 'B': (0.0, -12.0, -7.5)},
+                    poles={'F': (0.3, -0.9, 0.25), 'B': (0.3, -0.9, -0.25)},
+                    legpoles=KNEE_FWD))
+    # lockout: arms straight overhead, bell centred over the head (press K3)
+    ang, woff, grips = hold(177, 1.0, two=True, wh=7.5)
+    out.append(spec((0.0, 66.6), lean=-1, feet=stance(yaw=20, width=13, fore=2),
                     armang=ang, woff=woff, grips=grips,
-                    poles={'F': (-0.2, 0.9, -0.3), 'B': (-0.2, 0.9, 0.3)},
+                    poles={'F': (-0.25, 0.9, 0.25), 'B': (-0.25, 0.9, -0.25)},
                     legpoles=KNEE_FWD))
     return out
 
@@ -943,7 +954,7 @@ ALL = {
 # wall-clock milliseconds for ONE rep; the app turns this into `seg` per interval
 TEMPO = {
     'swing': 2000, 'sa-swing': 2000, 'alt-sa-swing': 3200, 'snatch': 2800,
-    'tgu': 9000, 'sumo-row': 2400, 'clean-press': 3400, 'thruster': 6580,
+    'tgu': 9000, 'sumo-row': 2400, 'clean-press': 3400, 'thruster': 4700,
     'curl': 2400, 'press': 2800, 'floor-press': 2600, 'pushup-kb': 2600,
     'bent-row': 2400, 'halo': 2600, 'suitcase-deadlift': 3000,
     'deadlift': 3000, 'overhead-squat': 3600, 'goblet-squat': 3200,
